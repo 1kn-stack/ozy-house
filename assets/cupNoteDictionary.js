@@ -415,6 +415,25 @@ export const CUP_NOTE_DICT = {
   '쥬시':         { category: 'mouthfeel', emoji: '💦', aliases: ['juicy'] },
   '소다':         { category: 'mouthfeel', emoji: '🥤', aliases: ['soda'] },
   '후르츠링':     { category: 'mouthfeel', emoji: '🌈', aliases: ['froot loops'] },
+  // ---- 실제 원두 데이터에서 빠져 있던 노트 (18) ----
+  '모히또': { category: 'sour-fermented', emoji: '🍹', aliases: ['모히토', 'mojito'] },
+  '패션프루트': { category: 'fruity-tropical', emoji: '🥭', aliases: ['패션프룻'] },
+  '딸기시럽': { category: 'fruity-berry-red', emoji: '🍓', aliases: [] },
+  '시트러스': { category: 'fruity-citrus', emoji: '🍊', aliases: ['citrus'] },
+  '넥타린': { category: 'fruity-stone', emoji: '🍑', aliases: [] },
+  '애플망고': { category: 'fruity-tropical', emoji: '🥭', aliases: ['apple mango'] },
+  '플로럴': { category: 'floral', emoji: '🌸', aliases: ['floral', '꽃'] },
+  '레몬밤': { category: 'herb', emoji: '🌿', aliases: ['lemon balm'] },
+  '핑크구아바': { category: 'fruity-tropical', emoji: '🍈', aliases: ['pink guava'] },
+  '크림소다': { category: 'sweet-vanilla', emoji: '🥤', aliases: ['cream soda'] },
+  '아카시아꿀': { category: 'sweet-honey', emoji: '🍯', aliases: ['아카시아 꿀', 'acacia honey'] },
+  '백설탕': { category: 'sweet-vanilla', emoji: '🍚', aliases: ['설탕', 'white sugar'] },
+  '자스민 티': { category: 'tea', emoji: '🍵', aliases: ['자스민티', 'jasmine tea'] },
+  '밀키': { category: 'mouthfeel', emoji: '🥛', aliases: ['milky'] },
+  '젤리': { category: 'sweet-caramel', emoji: '🍬', aliases: ['jelly'] },
+  '말린 과일': { category: 'dried-fruit', emoji: '🍇', aliases: ['말린과일', '건과일', 'dried fruit'] },
+  '흰꽃': { category: 'floral', emoji: '🤍', aliases: ['흰 꽃', 'white flower', 'white floral'] },
+  '베리': { category: 'fruity-berry-red', emoji: '🍓', aliases: ['berry', 'berries'] },
 };
 
 // ============================================================================
