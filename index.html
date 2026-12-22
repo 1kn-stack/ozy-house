@@ -221,7 +221,7 @@ body.light{color-scheme:light;--sel:#fff;}
 <div id="app"></div>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, collection, doc, getDoc, addDoc, updateDoc, deleteDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, addDoc, updateDoc, deleteDoc, setDoc, onSnapshot, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 // firebase-auth 는 ensureAuth()에서 동적 import — 방문자에게는 로딩하지 않음 (perf-lazy-auth)
 
 const WK = "https://ozy-house-proxy.okgo-levelup.workers.dev";
@@ -773,8 +773,10 @@ let S = {
   tzDraft:null,
   cafeNameDraft:"", cafeDescDraft:"",
   route:{type:"landing"}, routeLoading:false,
-  publicFieldsDraft:null
+  publicFieldsDraft:null,
+  leisi:null, leisiBusy:false, showOldDiary:false
 };
+window.S=S; // 인라인 핸들러(카페 이름·소개·시간대 입력)에서 사용
 
 // ── [수정] streak 계산을 렌더 외부에서 캐싱
 function calcStreak(ds){
@@ -789,7 +791,7 @@ function calcStreak(ds){
 
 onSnapshot(BC, s=>{beans=s.docs.map(d=>({id:d.id,...d.data()}));render();});
 onSnapshot(DC, s=>{
-  diaries=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.date.localeCompare(a.date));
+  diaries=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.date.localeCompare(a.date)||(b.ts||0)-(a.ts||0));
   cachedStreak=calcStreak(diaries);
   render();
 });
@@ -807,7 +809,106 @@ onSnapshot(SC, s=>{
 
 const fuB = async (id,data) => updateDoc(doc(db,"beans",id),data);
 const fdB = async id => deleteDoc(doc(db,"beans",id));
-const fdD = async id => deleteDoc(doc(db,"diary",id));
+
+// ── 잔량 자동 차감
+// 일기마다 실제로 뺀 양을 stock:[{beanId,g}]로 남긴다. 수정·삭제 때는 이 값만큼 되돌린 뒤 다시 계산한다.
+// stock이 없는 일기(이 기능 이전 기록)는 잔량을 건드리지 않는다.
+function r1(n){return Math.round(n*10)/10;}
+// 원두의 현재 잔량. 잔량이 비어 있으면 총량(새 봉투)으로 보고, 둘 다 없으면 null
+function beanStock(b){
+  if(!b) return null;
+  if(b.remaining!=null&&b.remaining!==""&&!isNaN(+b.remaining)) return +b.remaining;
+  if(+b.totalAmount>0) return +b.totalAmount;
+  return null;
+}
+function stockTotals(list){
+  var m={};
+  (list||[]).forEach(function(x){if(x&&x.beanId&&+x.g>0) m[x.beanId]=r1((m[x.beanId]||0)+(+x.g));});
+  return m;
+}
+// 이 일기에서 뺄 양: 원두가 선택된 잔마다 원두량 1회분
+function stockWant(cups,brewing){
+  if(!settings.trackRemaining||!brewing) return {};
+  var g=Number(brewing.dose)||0;
+  return stockTotals((cups||[]).map(function(c){return {beanId:c.beanId,g:g};}));
+}
+// 이전 차감분을 되돌리고 새로 뺀 결과. 잔량보다 많이 빼지 않고, 실제로 뺀 양만 기록한다
+function stockCalc(b,prevG,wantG){
+  var cur=beanStock(b);
+  if(cur==null) return null;
+  var base=r1(cur+(prevG||0));
+  if(!wantG&&+b.totalAmount>0) base=Math.max(cur,Math.min(base,+b.totalAmount));
+  var used=Math.min(wantG||0,Math.max(0,base));
+  return {before:cur,after:r1(base-used),used:r1(used)};
+}
+// 일기 저장·삭제와 잔량 변경을 한 번에 처리 (하나라도 실패하면 둘 다 반영되지 않음)
+async function commitDiary(id,data){
+  var ref=id?doc(db,"diary",id):doc(DC);
+  return runTransaction(db,async function(tx){
+    var prev={},track=!id;
+    if(id){
+      var snap=await tx.get(ref);
+      if(!snap.exists()){ if(data) throw new Error("일기를 찾을 수 없어요"); return []; }
+      var old=snap.data();
+      track=Array.isArray(old.stock);
+      prev=stockTotals(old.stock);
+    }
+    var want=(data&&track)?stockWant(data.cups,data.brewing):{};
+    var ids=Object.keys(Object.assign({},prev,want));
+    var snaps=await Promise.all(ids.map(function(b){return tx.get(doc(db,"beans",b));}));
+    var stock=[],changes=[];
+    ids.forEach(function(bid,i){
+      if(!snaps[i].exists()) return;
+      var b=snaps[i].data(), c=stockCalc(b,prev[bid],want[bid]);
+      if(!c) return;
+      if(c.used>0) stock.push({beanId:bid,g:c.used});
+      if(c.after!==c.before){
+        tx.update(doc(db,"beans",bid),{remaining:c.after});
+        changes.push({name:b.name||"",before:c.before,after:c.after});
+      }
+    });
+    if(!data) tx.delete(ref);
+    else {
+      var out=Object.assign({},data);
+      if(track) out.stock=stock;
+      if(id){ if(!out.brewing) out.brewing=deleteField(); tx.update(ref,out); }
+      else tx.set(ref,out);
+    }
+    return changes;
+  });
+}
+function stockToast(changes){
+  if(!changes.length) return "";
+  if(changes.length>1) return " · 원두 "+changes.length+"종 잔량 반영";
+  return " · 잔량 "+changes[0].before+"g → "+changes[0].after+"g";
+}
+// 최근 기록(최대 10잔)의 평균 원두량. 기록이 없으면 none(기본 15g)
+function avgDose(beanId,none){
+  var ds=[];
+  diaries.forEach(function(d){
+    if(ds.length>=10||!d.brewing||!(+d.brewing.dose>0)) return;
+    var cs=d.cups&&d.cups.length?d.cups:[{beanId:d.beanId}];
+    if(cs.some(function(c){return c.beanId===beanId;})) ds.push(+d.brewing.dose);
+  });
+  return ds.length?ds.reduce(function(a,b){return a+b;},0)/ds.length:(none||15);
+}
+// 일기 작성창: 저장하면 잔량이 어떻게 바뀌는지 미리 보여준다
+function stockPreview(){
+  var f=S.diaryForm, d=S.diaryEditId?diaries.find(function(x){return x.id===S.diaryEditId;}):null;
+  if(!settings.trackRemaining||!f.brewing||!f.brewing.active) return "";
+  if(d&&d.leisiId) return "레지피디아에서 이미 차감된 기록이라 잔량은 바뀌지 않아요";
+  if(d&&!Array.isArray(d.stock)) return "잔량 추적 전에 쓴 기록이라 잔량은 바뀌지 않아요";
+  var prev=stockTotals(d&&d.stock), want=stockWant(f.cups,f.brewing);
+  var ids=Object.keys(Object.assign({},prev,want));
+  if(!ids.length) return "원두와 원두량을 넣으면 잔량에서 자동으로 빠져요";
+  return ids.map(function(bid){
+    var b=beans.find(function(x){return x.id===bid;}); if(!b) return "";
+    var c=stockCalc(b,prev[bid],want[bid]);
+    if(!c) return esc(b.name)+" · 총량이 없어 차감하지 않아요 (원두 수정에서 입력)";
+    var short=want[bid]>c.used?" (잔량 부족)":"";
+    return esc(b.name)+" · "+c.before+"g → <b>"+c.after+"g</b>"+short;
+  }).filter(Boolean).join("<br>");
+}
 
 function showToast(m){S.toast=m;if(S.toastT)clearTimeout(S.toastT);S.toastT=setTimeout(()=>{S.toast="";render();},2400);render();}
 
@@ -942,6 +1043,7 @@ window.toggleStatus = async function(id){
   var next=b.status==="available"?"empty":"available";
   var upd={status:next};
   if(next==="empty")upd.emptyDate=localDateStr();
+  else if(b.legacy)upd.legacy=false; // 지난 원두를 다시 꺼내면 현재 목록으로
   await fuB(id,upd);
   showToast(next==="available"?"다시 보유로 변경됐어요":"소진 처리됐어요");
 };
@@ -993,7 +1095,16 @@ window.setDiaryFilterMethod = function(v){S.diaryFilterMethod=S.diaryFilterMetho
 window.setDiaryFilterMood = function(v){S.diaryFilterMood=S.diaryFilterMood===v?"":v;render();};
 // 브루잉 입력
 window.brewingToggle = function(){S.diaryForm.brewing.active=!S.diaryForm.brewing.active;render();};
-window.brewingInput = function(k,v){if(S.diaryForm.brewing)S.diaryForm.brewing[k]=v;};
+window.brewingInput = function(k,v){
+  if(S.diaryForm.brewing)S.diaryForm.brewing[k]=v;
+  // 입력 중에는 전체를 다시 그리지 않고(포커스 유지) 잔량 미리보기만 갱신
+  var el=document.getElementById("stock-preview");if(el)el.innerHTML=stockPreview();
+};
+window.brewingStep = function(k,d){
+  var br=S.diaryForm.brewing;if(!br)return;
+  var cur=parseFloat(br[k]);
+  br[k]=cur?Math.max(1,r1(cur+d)):({dose:15,water:240,temp:92})[k];render();
+};
 window.brewingMethod = function(m){S.diaryForm.brewing.method=S.diaryForm.brewing.method===m?"":m;render();};
 // 카페명
 window.saveCafe = async function(){
@@ -1028,6 +1139,9 @@ window.saveBean = async function(){
     guestNotes:[],status:e.status||"available",createdAt:new Date().toISOString()
   });
   ["rDripper","rHotBeans","rHotGrind","rHotTemp","rHotPour","rIcedBeans","rIcedGrind","rIcedTemp","rIcedPour"].forEach(function(k){delete nb[k];});
+  var tot=parseFloat(e.totalAmount);
+  nb.totalAmount=tot>0?tot:null;
+  nb.remaining=nb.totalAmount;
   await addDoc(BC,nb);S.showAdd=false;showToast("원두 추가 완료!");
 };
 window.handleFileDrop = function(e){e.preventDefault();S.addDrag=false;var f=e.dataTransfer.files[0];if(f&&f.type.startsWith("image/"))parseImg(f);else render();};
@@ -1079,7 +1193,7 @@ window.openDiaryEdit = function(id){
   // cups 배열 복원 (기존 beanId/beanId2 호환)
   var cups=d.cups&&d.cups.length?d.cups:[{beanId:d.beanId||"",brewType:d.brewType||"hot"}];
   if(!d.cups&&d.beanId2) cups.push({beanId:d.beanId2,brewType:d.brewType2||"hot"});
-  S.diaryForm={mood:d.mood||"☀️",cups:cups,note:d.note||"",rating:d.rating||4,
+  S.diaryForm={mood:d.mood||"☀️",cups:cups,note:d.note||"",rating:d.rating!=null?d.rating:4,
                brewing:d.brewing?Object.assign({active:true},d.brewing):{active:false,method:"",dose:15,water:240,temp:92,grindNote:""}};
   S.showDiary=true;
   render();setTimeout(function(){var el=document.getElementById("diary-note");if(el)el.focus();},100);
@@ -1089,11 +1203,13 @@ window.diaryInput = function(k,v){S.diaryForm[k]=v;if(k!=="note")render();};
 window.cupInput = function(idx,k,v){if(S.diaryForm.cups[idx])S.diaryForm.cups[idx][k]=v;render();};
 window.addCup = function(){S.diaryForm.cups.push({beanId:"",brewType:"hot"});render();};
 window.removeCup = function(idx){if(S.diaryForm.cups.length>1)S.diaryForm.cups.splice(idx,1);render();};
+var diaryBusy=false; // 두 번 눌러 두 번 차감되는 것 방지
 window.saveDiary = async function(){
+  if(diaryBusy)return;
   if(!isOwner){showToast("권한이 없습니다");return;}
   var f=S.diaryForm;
   // 한마디 OR 브루잉 중 하나는 있어야 저장
-  var hasBrewing=f.brewing&&f.brewing.active&&(f.brewing.method||f.brewing.grindNote);
+  var hasBrewing=!!(f.brewing&&f.brewing.active);
   if(!f.note.trim()&&!hasBrewing)return;
   var b=beans.find(function(x){return x.id===f.beanId;});
   var cups=(f.cups||[{beanId:f.beanId||"",brewType:f.brewType||"hot"}]).map(function(c){
@@ -1103,23 +1219,115 @@ window.saveDiary = async function(){
   // 하위 호환: 첫 번째 잔을 최상위 필드에도 저장
   var data={mood:f.mood,beanId:cups[0].beanId,beanName:cups[0].beanName,note:f.note,rating:f.rating,brewType:cups[0].brewType,cups:cups};
   // Phase 1: brewing 선택 필드
-  if(f.brewing&&f.brewing.active&&(f.brewing.method||f.brewing.grindNote)){
-    data.brewing={method:f.brewing.method||"",dose:Number(f.brewing.dose)||15,
-                  water:Number(f.brewing.water)||240,temp:Number(f.brewing.temp)||92,
+  if(hasBrewing){
+    // 비워 둔 값은 지어내지 않고 null로 저장
+    data.brewing={method:f.brewing.method||"",dose:Number(f.brewing.dose)||null,
+                  water:Number(f.brewing.water)||null,temp:Number(f.brewing.temp)||null,
                   grindNote:f.brewing.grindNote||""};
+    ["time","recipeName"].forEach(function(k){if(f.brewing[k])data.brewing[k]=f.brewing[k];});
   }
-  if(S.diaryEditId){
-    await updateDoc(doc(db,"diary",S.diaryEditId),data);
-    S.diaryEditId=null;showToast("일기가 수정됐어요");
-  } else {
-    data.date=localDateStr();data.ts=Date.now();
-    await addDoc(DC,data);showToast("일기가 기록됐어요");
-  }
-  S.showDiary=false;render();
+  var editId=S.diaryEditId;
+  if(!editId){data.date=localDateStr();data.ts=Date.now();}
+  diaryBusy=true;
+  try{
+    var changes=await commitDiary(editId,data);
+    S.diaryEditId=null;S.showDiary=false;
+    showToast((editId?"일기가 수정됐어요":"일기가 기록됐어요")+stockToast(changes));
+  }catch(err){
+    console.error("[diary] save error:",err);
+    showToast("저장하지 못했어요. 연결을 확인하고 다시 눌러주세요");
+  }finally{diaryBusy=false;}
 };
-window.deleteDiary = async function(id){
+// ── 레지피디아 가져오기
+// 문서 id를 leisi-<원두>, leisi-brew-<기록>으로 고정해 여러 번 가져와도 중복되지 않는다.
+// 이미 있는 문서는 레지피디아 항목만 새로 고치고, 여기서 쓴 별점·메모·소감·기분은 그대로 둔다.
+function isLeisi(x){return x.id.indexOf("leisi-")===0;}
+window.leisiFile = function(input){
+  var f=input.files&&input.files[0];if(!f)return;
+  var rd=new FileReader();
+  rd.onload=function(){
+    try{
+      var d=JSON.parse(rd.result);
+      if(d.kind!=="ozy-leisipedia"||!Array.isArray(d.beans)||!Array.isArray(d.brews)) throw new Error("형식");
+      S.leisi=d;render();
+    }catch(e){showToast("레지피디아 가져오기 파일이 아니에요");}
+  };
+  rd.readAsText(f);
+};
+window.leisiCancel = function(){S.leisi=null;render();};
+// 첫 가져오기에서는 기존 원두·일기를 지우지 않고 legacy로 표시해 따로 보관하고 새로 시작한다
+window.leisiImport = async function(){
   if(!isOwner){showToast("권한이 없습니다");return;}
-  await fdD(id);showToast("삭제했어요");
+  var d=S.leisi;if(!d||S.leisiBusy)return;
+  var first=!beans.some(isLeisi);
+  var oldB=first?beans.slice():[], oldD=first?diaries.slice():[];
+  S.leisiBusy=true;render();
+  try{
+    var ops=[];
+    // 여기서 직접 기록해 뺀 양은 레지피디아 잔량에서 한 번 더 뺀다
+    var local={};
+    diaries.forEach(function(x){var t=stockTotals(x.stock);Object.keys(t).forEach(function(k){local[k]=(local[k]||0)+t[k];});});
+    d.beans.forEach(function(x){
+      var id="leisi-"+x.id, cur=beans.find(function(b){return b.id===id;});
+      var data=Object.assign({},x.data,{leisiId:x.id});
+      if(data.remaining!=null) data.remaining=Math.max(0,r1(data.remaining-(local[id]||0)));
+      if(!cur) Object.assign(data,{myNote:"",rating:0,guestNotes:[]});
+      ops.push(function(b){b.set(doc(db,"beans",id),data,{merge:true});});
+    });
+    d.brews.forEach(function(x){
+      var id="leisi-brew-"+x.id, cur=diaries.find(function(q){return q.id===id;}), bid="leisi-"+x.beanId;
+      var data={leisiId:x.id,date:x.date,ts:x.ts,beanId:bid,beanName:x.beanName,brewType:x.brewType,
+                cups:[{beanId:bid,beanName:x.beanName,brewType:x.brewType}],brewing:x.brewing};
+      if(!cur) Object.assign(data,{mood:"☕",note:"",rating:x.rating||0});
+      else if(!cur.rating&&x.rating) data.rating=x.rating;
+      ops.push(function(b){b.set(doc(db,"diary",id),data,{merge:true});});
+    });
+    oldB.forEach(function(o){
+      var u={legacy:true};
+      if(o.status==="available"){u.status="empty";u.emptyDate=localDateStr();}
+      ops.push(function(b){b.update(doc(db,"beans",o.id),u);});
+    });
+    oldD.forEach(function(o){ops.push(function(b){b.update(doc(db,"diary",o.id),{legacy:true});});});
+    // 새 내용을 먼저 넣고 정리는 뒤에. 450건씩 나눠 저장
+    for(var i=0;i<ops.length;i+=450){
+      var batch=writeBatch(db);
+      ops.slice(i,i+450).forEach(function(f){f(batch);});
+      await batch.commit();
+    }
+    S.leisi=null;
+    showToast("원두 "+d.beans.length+"종, 기록 "+d.brews.length+"잔을 가져왔어요");
+  }catch(err){
+    console.error("[leisi] import error:",err);
+    showToast("가져오지 못했어요. 다시 눌러주세요");
+  }finally{S.leisiBusy=false;render();}
+};
+function rLeisiSection(){
+  var d=S.leisi, first=!beans.some(isLeisi);
+  var BT='width:100%;border:none;border-radius:12px;padding:13px;font-size:14px;font-family:inherit;font-weight:700;cursor:pointer;margin-top:10px;';
+  var h='<div style="font-size:14px;color:var(--t1);font-weight:500;">레지피디아 가져오기</div>';
+  if(S.leisiBusy) return h+'<div style="font-size:12px;color:var(--t3);margin-top:8px;">저장하는 중...</div>';
+  if(!d) return h+'<div style="font-size:12px;color:var(--t3);margin-top:2px;">가져오기 파일(.json)을 고르면 저장 전에 내용을 확인할 수 있어요</div>'
+    +'<label style="'+BT+'display:block;text-align:center;box-sizing:border-box;background:var(--h1);color:var(--bg);">파일 고르기<input type="file" accept=".json,application/json" onchange="leisiFile(this)" style="display:none;"></label>';
+  var av=d.beans.filter(function(b){return b.data.status==="available";});
+  h+='<div style="font-size:13px;color:var(--t1);margin-top:10px;line-height:1.7;">보유 원두 '+av.length+'종 · 다 쓴 원두 '+(d.beans.length-av.length)+'종 · 추출 기록 '+d.brews.length+'잔</div>'
+    +'<div style="font-size:12px;color:var(--t2);line-height:1.8;margin-top:6px;">'+av.map(function(b){return esc(b.data.name)+' <span style="color:var(--t3);">'+(b.data.remaining==null?'':b.data.remaining+'g')+'</span>';}).join('<br>')+'</div>';
+  if(first){
+    h+='<button onclick="leisiImport()" style="'+BT+'background:var(--h1);color:var(--bg);">새로 시작하기</button>'
+      +'<div style="font-size:13px;color:var(--t3);margin-top:5px;line-height:1.6;">기존 원두 '+beans.length+'종과 일기 '+diaries.length+'개는 지우지 않고 "지난 원두 · 지난 일기"에 보관해요</div>';
+  } else h+='<button onclick="leisiImport()" style="'+BT+'background:var(--h1);color:var(--bg);">새로 고침</button>';
+  return h+'<button onclick="leisiCancel()" style="'+BT+'background:none;color:var(--t3);font-weight:400;">취소</button>';
+}
+window.deleteDiary = async function(id){
+  if(diaryBusy)return;
+  if(!isOwner){showToast("권한이 없습니다");return;}
+  diaryBusy=true;
+  try{
+    var changes=await commitDiary(id,null);
+    showToast("삭제했어요"+stockToast(changes));
+  }catch(err){
+    console.error("[diary] delete error:",err);
+    showToast("삭제하지 못했어요. 연결을 확인하고 다시 눌러주세요");
+  }finally{diaryBusy=false;}
 };
 
 // ── 디개싱 수동 조정
@@ -1304,7 +1512,6 @@ function tasteFooterHtml(b){
   });
   return rows.length?'<dl class="spec-l" style="margin-top:14px;">'+rows.join('')+'</dl>':'';
 }
-// 상세 페이지: 잔량 progress (잔량/총량 둘 다 입력됐을 때만)
 function mkRL(val,fn){
   var levels=["라이트","미디엄라이트","미디엄","미디엄다크","다크"];
   var norm=normRL(val)||val;
@@ -1356,7 +1563,7 @@ function noteCat(f){return window.CupNoteDict?window.CupNoteDict.getNoteCategory
 function noteI(f,s){return window.noteIcon?window.noteIcon(f,noteCat(f),s||20):'';}
 // 저장된 값(이모지)은 그대로 두고 화면에서만 아이콘으로 바꿔 보여준다
 var EMO_ICON={"☀️":"sun","🌧":"rain","😴":"sleep","🎉":"party","❄️":"snow","🌙":"moon","🌈":"rainbow","💪":"bolt",
-  "😍":"love","😊":"smile","🤔":"hmm","🌱":"sprout","💬":"comment"};
+  "😍":"love","😊":"smile","🤔":"hmm","🌱":"sprout","💬":"comment","☕":"cup"};
 function emoI(e,s){return ui(EMO_ICON[e]||"comment",s||22);}
 function headHtml(title,sub,attr){
   var light=localStorage.getItem('ozy-theme')==='light';
@@ -1387,12 +1594,12 @@ function stageHtml(b){
   var a=isFieldVisible('roastDate')?roastAge(b):null;
   return a===null?'':'<span class="st">로스팅 '+a+'일째</span>';
 }
-// 잔량 → 남은 잔 수. 1잔 분량은 레시피 원두량, 없으면 15g
+// 잔량 → 남은 잔 수. 1잔 분량은 최근 기록 평균, 없으면 레시피 원두량, 그것도 없으면 15g
 function leftInfo(b){
   if(!settings.trackRemaining||b.remaining==null||b.remaining==='') return null;
   var g=+b.remaining, tot=+b.totalAmount; if(isNaN(g)) return null;
-  var r=normalizeRecipe(b.recipe), dose=parseFloat(r.hot.beans)||parseFloat(r.iced.beans)||15;
-  return {g:g,cups:Math.floor(g/dose),dose:dose,pct:tot>0?Math.max(0,Math.min(100,Math.round(g/tot*100))):null};
+  var r=normalizeRecipe(b.recipe), dose=avgDose(b.id,parseFloat(r.hot.beans)||parseFloat(r.iced.beans));
+  return {g:g,cups:Math.floor(g/dose+0.001),dose:dose,pct:tot>0?Math.max(0,Math.min(100,Math.round(g/tot*100))):null};
 }
 function barHtml(p,style,cls){return '<div class="bar'+(cls||'')+'"><i style="width:'+p+'%;'+(style||'')+'"></i></div>';}
 function starsHtml(b){return isFieldVisible('rating')&&b.rating?'<span class="stars">'+ '<span class="star on" style="font-size:14px;">★</span>'+(+b.rating).toFixed(1)+'</span>':'';}
@@ -1482,15 +1689,17 @@ function rMenu(){
 }
 
 function rArchive(){
+  // 새로 시작하기 전 원두(legacy)는 "지난 원두" 필터에서만 보인다
+  var cur=beans.filter(function(b){return !b.legacy;}), old=beans.filter(function(b){return b.legacy;});
   var isDg=function(b){return b.status==="available"&&getDegasInfo(b).status==="degassing";};
   var sets={
-    all:beans, available:beans.filter(function(b){return b.status==="available"&&!isDg(b);}),
-    degassing:beans.filter(isDg), empty:beans.filter(function(b){return b.status==="empty";})
+    all:cur, available:cur.filter(function(b){return b.status==="available"&&!isDg(b);}),
+    degassing:cur.filter(isDg), empty:cur.filter(function(b){return b.status==="empty";}), legacy:old
   };
-  var fil=sets[S.filter]||beans;
-  var html=headHtml('아카이브','지금까지 기록한 원두 '+beans.length+'종')
+  var fil=sets[S.filter]||cur;
+  var html=headHtml('아카이브','지금까지 기록한 원두 '+cur.length+'종')
     +'<div class="chips" style="padding-top:0;">'
-    +[["all","전체"],["available","보유"],["degassing","디개싱"],["empty","소진"]].map(function(f){return chipHtml(f[1],sets[f[0]].length,S.filter===f[0],"setFilter('"+f[0]+"')");}).join('')
+    +[["all","전체"],["available","보유"],["degassing","디개싱"],["empty","소진"]].concat(old.length?[["legacy","지난 원두"]]:[]).map(function(f){return chipHtml(f[1],sets[f[0]].length,S.filter===f[0],"setFilter('"+f[0]+"')");}).join('')
     +'</div><div class="pg">';
   if(!fil.length) html+='<div class="nil">'+ui('bag',36)+(beans.length?'여기에 해당하는 원두가 없어요':'아직 기록한 원두가 없어요')+'</div>';
   fil.forEach(function(b,i){
@@ -1506,9 +1715,11 @@ function rArchive(){
 
 // "0:00 90g → 0:40 80g → 2:10 종료" 형태를 단계로. 못 읽으면 null
 function parsePour(txt){
-  var re=/(\d{1,2}):(\d{2})(?:\s*[-~–]\s*\d{1,2}:\d{2})?\s*[)\]:]?\s*(?:[가-힣A-Za-z]+\s*)?(\d+(?:\.\d+)?)\s*(?:g|ml)/gi, m, steps=[], rest=String(txt||'');
-  while((m=re.exec(txt))) steps.push({t:+m[1]*60+ +m[2],g:m[3]});
-  if(steps.length<2) return null;
+  var re=/(\d{1,2}):(\d{2})(?:\s*[-~–]\s*\d{1,2}:\d{2})?\s*[)\]:]?\s*(?:[가-힣A-Za-z]+\s*)?(~?)\s*(\d+(?:\.\d+)?)\s*(?:g|ml)/gi, m, cum=0, steps=[], rest=String(txt||'');
+  while((m=re.exec(txt))) {steps.push({t:+m[1]*60+ +m[2],g:+m[4]});if(m[3])cum++;}
+  if(steps.length<2||(cum&&cum<steps.length)) return null;
+  // "0:00 ~90g / 0:40 ~170g"처럼 누적으로 적힌 레시피는 한 번에 붓는 양으로 바꾼다
+  if(cum) for(var j=steps.length-1;j>0;j--){steps[j].g=r1(steps[j].g-steps[j-1].g);if(steps[j].g<=0) return null;}
   for(var i=1;i<steps.length;i++) if(steps[i].t<=steps[i-1].t) return null;
   var e=/(\d{1,2}):(\d{2})\s*(?:종료|완료|끝|end)/i.exec(txt), last=steps[steps.length-1];
   var end=e?+e[1]*60+ +e[2]:null;
@@ -1518,7 +1729,7 @@ function parsePour(txt){
 }
 function mmss(s){return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
 function recipeCard(r,label,ice){
-  var p=parsePour(r.pour), keys=[['원두',r.beans],['물',r.waterTemp],['분쇄',r.grind]].filter(function(x){return x[1];});
+  var p=parsePour(r.pour), keys=[['원두',r.beans],['물',/^\d+(\.\d+)?$/.test(r.waterTemp)?r.waterTemp+'°C':r.waterTemp],['분쇄',r.grind]].filter(function(x){return x[1];});
   return '<div class="rc'+(ice?' ice':'')+'"><div class="rc-h">'+ui(ice?'iced':'hot',19)+label+'</div>'
     +(keys.length?'<div class="rc-k">'+keys.map(function(x){return '<span>'+x[0]+'<b>'+esc(x[1])+'</b></span>';}).join('')+'</div>':'')
     +(p?'<div class="tl">'+p.steps.map(function(s,i){
@@ -1575,7 +1786,7 @@ function rDetail(id){
       +mkLbl("한줄 설명")+mkInp(e.tagline,"editInput('tagline',this.value)")
       +(settings.trackRemaining
         ? '<div class="g2">'
-          +'<div>'+mkLbl("잔량 (g)")+mkInp(e.remaining||"","editInput('remaining',this.value)")+'</div>'
+          +'<div>'+mkLbl("잔량 (g)")+mkInp(e.remaining==null?"":String(e.remaining),"editInput('remaining',this.value)")+'</div>'
           +'<div>'+mkLbl("총량 (g)")+mkInp(e.totalAmount||"","editInput('totalAmount',this.value)")+'</div>'
           +'</div>'
         : '')
@@ -1756,6 +1967,7 @@ function rAdd(){
       + '<div>'+mkLbl("디개싱 시작일")+mkDate(e.degasDate||"","addInput('degasDate',this.value)")+'</div>'
       + '<div>'+mkLbl("디개싱 기간(일)")+mkInp(e.degasDays!=null?e.degasDays:getDegasDays(e.roastLevel||"")+"","addInput('degasDays',this.value)")+'</div>'
       + '</div>'
+      + (settings.trackRemaining?mkLbl("총량 (g) · 기록할 때마다 자동 차감")+mkInp(e.totalAmount==null?"":String(e.totalAmount),"addInput('totalAmount',this.value)"):"")
       + mkLbl("품종")+mkInp(e.variety,"addInput('variety',this.value)")
       + mkLbl("농장/생산자")+mkInp(e.producer||"","addInput('producer',this.value)")
       + mkLbl("고도")+mkInp(e.altitude,"addInput('altitude',this.value)")
@@ -1811,7 +2023,7 @@ function rGuest(){
 function diaryCups(d){return d.cups&&d.cups.length?d.cups:(d.beanId?[{beanId:d.beanId,beanName:d.beanName,brewType:d.brewType||"hot"}]:[]);}
 function diaryCard(d,title,i){
   var cups=diaryCups(d).filter(function(c){return c.beanName;}), w=d.brewing||{};
-  var brew=[w.method,w.dose&&w.dose+'g',w.water&&w.water+'ml',w.temp&&w.temp+'°C',w.grindNote].filter(Boolean).join(', ');
+  var brew=[w.method,w.dose&&w.dose+'g',w.water&&w.water+'ml',w.temp&&w.temp+'°C',w.grindNote,w.time,w.recipeName].filter(Boolean).join(', ');
   var bean=cups[0]&&beans.find(function(b){return b.id===cups[0].beanId;});
   return '<article class="cani dc" style="animation-delay:'+Math.min(i,8)*.04+'s;">'
     +(bean?artHtml(bean):'')
@@ -1823,21 +2035,25 @@ function diaryCard(d,title,i){
     +(isOwner?'<span style="display:flex;"><button class="tb" onclick="openDiaryEdit(\''+d.id+'\')">수정</button><button class="tb" onclick="deleteDiary(\''+d.id+'\')">삭제</button></span>':'')
     +'</div></div></article>';
 }
+window.toggleOldDiary=function(){S.showOldDiary=!S.showOldDiary;render();};
 function rDiary(){
-  var today=localDateStr(), te=diaries.find(function(d){return d.date===today;});
+  // 새로 시작하기 전 일기(legacy)는 맨 아래 버튼을 눌렀을 때만 이어서 보인다
+  var list=diaries.filter(function(d){return !d.legacy;}), old=diaries.filter(function(d){return d.legacy;});
+  var today=localDateStr(), te=list.find(function(d){return d.date===today;});
   var streak=cachedStreak; // 캐싱된 값 사용
-  var html=headHtml('다이어리',streak>0?streak+'일 연속, 모두 '+diaries.length+'번 기록했어요':'모두 '+diaries.length+'번 기록했어요')+'<div class="pg">';
+  var html=headHtml('다이어리',streak>0?streak+'일 연속, 모두 '+list.length+'번 기록했어요':'모두 '+list.length+'번 기록했어요')+'<div class="pg">';
   if(te){
     var KOR=["","한","두","세","네","다섯","여섯","일곱","여덟"], n=diaryCups(te).length||1;
-    var y=diaries.find(function(x){return x.date===localDateStr(new Date(new Date(today).getTime()-86400000));});
+    var y=list.find(function(x){return x.date===localDateStr(new Date(new Date(today).getTime()-86400000));});
     html+=diaryCard(te,'오늘'+(n>1&&y&&diaryCups(y).length===n?'도 ':'은 ')+(KOR[n]?KOR[n]+' 잔':n+'잔'),0);
-  } else if(isOwner||!diaries.length){
+  } else if(isOwner||(!list.length&&!old.length)){
     html+='<div class="dc" style="flex-direction:column;align-items:center;text-align:center;padding:26px 16px;gap:4px;"><span style="color:var(--t3);">'+ui('book',34)+'</span>'
       +'<h3 style="margin-top:6px;">'+(isOwner?'오늘 마신 커피를 남겨 보세요':'아직 기록이 없어요')+'</h3>'
       +(isOwner?'<button class="btn ac" style="margin-top:12px;" onclick="openDiary()">'+ui('plus',18)+'오늘 기록하기</button>':'')+'</div>';
   }
-  var prev=diaries.filter(function(d){return d.date!==today;});
+  var prev=list.filter(function(d){return d!==te;}).concat(S.showOldDiary?old:[]); // 오늘 두 번째 기록부터는 아래 목록에 표시
   if(prev.length) html+='<h2 class="sec-h" style="margin-top:26px;">이전 기록</h2>'+prev.map(function(d,i){return diaryCard(d,esc(d.date),i);}).join('');
+  if(old.length) html+='<button class="btn" style="width:100%;margin-top:8px;background:var(--ibg);color:var(--t1);" aria-expanded="'+!!S.showOldDiary+'" onclick="toggleOldDiary()">지난 일기 '+old.length+'개 '+(S.showOldDiary?'접기':'보기')+'</button>';
   // 오늘 기록이 이미 있으면 추가 기록 버튼 제공 (오너만)
   return html+'</div>'+(te&&isOwner?'<button class="fab" onclick="openDiary()" aria-label="기록 추가">'+ui('plus',26)+'</button>':'');
 }
@@ -1907,13 +2123,14 @@ function rDiaryModal(){
       html+='<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;'+(ri<2?'border-bottom:1px solid var(--ib);':'')+'">'
         +'<span style="font-size:13px;color:var(--t1);">'+row[0]+'</span>'
         +'<div style="display:flex;align-items:center;gap:6px;">'
-        +'<button onclick="S.diaryForm.brewing.'+row[1]+'=Math.max(1,S.diaryForm.brewing.'+row[1]+'-1);render()" style="width:40px;height:40px;border-radius:10px;border:1px solid var(--ib);background:var(--ibg);font-size:14px;cursor:pointer;font-family:inherit;color:var(--t1);">−</button>'
-        +'<span style="font-size:14px;font-weight:600;color:var(--t1);min-width:32px;text-align:center;">'+br[row[1]]+'</span>'
-        +'<button onclick="S.diaryForm.brewing.'+row[1]+'=S.diaryForm.brewing.'+row[1]+'+1;render()" style="width:40px;height:40px;border-radius:10px;border:1px solid var(--ib);background:var(--ibg);font-size:14px;cursor:pointer;font-family:inherit;color:var(--t1);">+</button>'
+        +'<button aria-label="'+row[0]+' 줄이기" onclick="brewingStep(\''+row[1]+'\',-1)" style="width:40px;height:40px;border-radius:10px;border:1px solid var(--ib);background:var(--ibg);font-size:14px;cursor:pointer;font-family:inherit;color:var(--t1);">−</button>'
+        +'<input type="number" inputmode="decimal" min="1" step="0.1" aria-label="'+row[0]+'" oninput="brewingInput(\''+row[1]+'\',this.value)" value="'+esc(br[row[1]])+'" style="width:56px;background:none;border:none;border-bottom:1px solid var(--ib);border-radius:0;padding:2px 0;font-size:16px;font-weight:600;font-family:inherit;color:var(--t1);text-align:center;-moz-appearance:textfield;">'
+        +'<button aria-label="'+row[0]+' 늘리기" onclick="brewingStep(\''+row[1]+'\',1)" style="width:40px;height:40px;border-radius:10px;border:1px solid var(--ib);background:var(--ibg);font-size:14px;cursor:pointer;font-family:inherit;color:var(--t1);">+</button>'
         +'<span style="font-size:13px;color:var(--t3);min-width:16px;">'+row[2]+'</span>'
         +'</div></div>';
     });
     html+='</div>'
+      +(settings.trackRemaining?'<div id="stock-preview" style="font-size:13px;line-height:1.6;color:var(--t2);margin:0 2px 12px;">'+stockPreview()+'</div>':'')
       +'<div style="font-size:13px;color:var(--t2);margin-bottom:7px;">분쇄도 메모</div>'
       +'<input oninput="brewingInput(\'grindNote\',this.value)" value="'+esc(br.grindNote)+'" placeholder="예: ODE2 5.3눈금, C40 24클릭" style="'+IS+'">';
   }
@@ -2146,7 +2363,8 @@ function rAdmin(){
   if(at==="data"){
     var settingsJson=JSON.stringify(settings,null,2);
     var migState=S.migrateState||"idle"; // idle | running | done | error
-    body+='<p style="'+SEC_LBL+'">원두 데이터 정규화</p>'
+    body+=(isOwner?'<p style="'+SEC_LBL+'">가져오기</p><div style="'+CARD+'padding:14px 16px;">'+rLeisiSection()+'</div>':'')
+      +'<p style="'+SEC_LBL+'">원두 데이터 정규화</p>'
       +'<div style="'+CARD+'">'
       +'<div style="'+ROW+'">'
       +'<div>'
@@ -2366,7 +2584,7 @@ function beanFlavors(b){
 function getStatsBeans(scope){
   return scope==='lineup'
     ? beans.filter(function(b){return b.status==='available' && getDegasInfo(b).status!=='degassing';})
-    : beans.slice();
+    : beans.filter(function(b){return !b.legacy;});
 }
 function statsMode(){ return (typeof document!=='undefined'&&document.body&&document.body.classList.contains('light'))?'light':'dark'; }
 
