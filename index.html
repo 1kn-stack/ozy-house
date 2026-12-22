@@ -212,6 +212,8 @@ body.light{color-scheme:light;--sel:#fff;}
 .g2{align-items:end;}
 .facts>div{padding-right:12px;}
 .brow{grid-template-columns:minmax(0,142px) minmax(0,1fr) 24px;}
+.brow.has-avg{grid-template-columns:minmax(0,142px) minmax(0,1fr) 20px 42px;}
+.brow .avg{color:var(--t1);}
 .sc{display:flex;align-items:center;}
 .sc button{width:26px;height:40px;border:none;background:none;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;}
 .sc button i{width:15px;height:15px;border-radius:50%;border:1.5px solid var(--t3);}
@@ -1434,10 +1436,12 @@ function rMenu(){
   var sub=settings.cafeDesc?esc(settings.cafeDesc):'';
   var html=headHtml(esc(settings.cafeName||"OZY HOUSE"),sub,' onclick="titleTap()"');
 
+  // 보이는 원두의 잔량 합계
+  var sumG=0,sumC=0; filtered.forEach(function(b){var l=leftInfo(b); if(l){sumG+=l.g;sumC+=l.cups;}});
   html+='<div id="menu-stat"><p style="padding:0 16px 14px;font-size:15px;color:var(--t2);line-height:1.5;">'
     +(hasFilter?'조건에 맞는 원두 <b style="color:var(--h1);">'+filtered.length+'종</b>'
       :'지금 마실 수 있는 원두 <b style="color:var(--h1);">'+avail.length+'종</b>'+(next!==null?', '+next+'일 뒤 새 원두가 열려요':''))
-    +'</p>'
+    +(sumC?'<br>남은 양 <b style="color:var(--h1);">약 '+sumC+'잔</b>, '+Math.round(sumG).toLocaleString()+'g':'')+'</p>'
     +(filtered.length?'<div class="spec" aria-label="원두별 컵노트 색과 남은 양">'+filtered.map(function(b){
         var l=leftInfo(b), h=l&&l.pct!==null?Math.max(l.pct,12):100;
         return '<button class="sp" onclick="openDetail(\''+b.id+'\')" aria-label="'+esc(shortName(b))+(l&&l.pct!==null?', '+l.pct+'% 남음':'')+'">'
@@ -2398,15 +2402,19 @@ function rStats(){
     +'<button class="'+(scope==='lineup'?'on':'')+'" onclick="setStatsScope(\'lineup\')">라인업</button></div>';
   if(!bs.length) return html+'<div class="nil">'+ui('chart',36)+'아직 기록한 원두가 없어요</div></div>';
 
-  var roasters=countBy(bs,function(b){return b.roaster;}), rated=bs.filter(function(b){return b.rating;});
+  var roasters=countBy(bs,function(b){return b.roaster;}), rated=isFieldVisible('rating')?bs.filter(function(b){return b.rating;}):[];
   html+='<div class="facts"><div><b>'+bs.length+'종</b><span class="l">원두</span></div><div><b>'+roasters.length+'곳</b><span class="l">로스터리</span></div>'
     +(rated.length?'<div><b>'+(rated.reduce(function(s,b){return s+ +b.rating;},0)/rated.length).toFixed(1)+'</b><span class="l">평균 평점</span></div>':'')+'</div>';
 
+  // 항목별 평균 평점 (평점을 매긴 원두만)
+  function withAvg(fn){return countBy(bs,fn).map(function(x){
+    var a=rated.filter(function(b){return fn(b)===x[0];});
+    x[5]=a.length?(a.reduce(function(t,b){return t+ +b.rating;},0)/a.length).toFixed(1):''; return x;});}
   function rows(title,list,o){
     o=o||{}; if(!list.length) return '';
     var max=Math.max.apply(null,list.map(function(x){return x[1];}))||1, lim=o.limit||6, more=o.all?0:list.length-lim;
     return '<section class="sec"><h2 class="sec-h">'+title+(o.sub?'<small>'+o.sub+'</small>':'')+'</h2>'
-      +(o.all?list:list.slice(0,lim)).map(function(x){return '<div class="brow"><span>'+(x[3]||'')+(x[4]||esc(x[0]))+'</span>'+barHtml(Math.round(x[1]/max*100),x[2]?'background:'+x[2]+';':'')+'<em>'+x[1]+'</em></div>';}).join('')
+      +(o.all?list:list.slice(0,lim)).map(function(x){return '<div class="brow'+(o.avg&&rated.length?' has-avg':'')+'"><span>'+(x[3]||'')+(x[4]||esc(x[0]))+'</span>'+barHtml(Math.round(x[1]/max*100),x[2]?'background:'+x[2]+';':'')+'<em>'+x[1]+'</em>'+(o.avg&&rated.length?'<em class="avg">'+(x[5]?'<span class="star on">★</span>'+x[5]:'')+'</em>':'')+'</div>';}).join('')
       +(more>0?'<p style="font-size:13px;color:var(--t3);margin-top:6px;">그 외 '+more+'가지</p>':'')+'</section>';
   }
   // 컵노트: 상위 3개는 크게, 나머지는 막대
@@ -2418,9 +2426,9 @@ function rStats(){
     var rest=known.slice(3).concat(fl.filter(function(x){return x.cat==='other';}));
     html+=rows('그다음 향',rest.map(function(x){return [x.label.ko,x.count,x.color,window.noteCategoryIcon(x.cat,20)];}),{limit:8});
   }
-  html+=rows('로스터리',roasters)+rows('산지',countBy(bs,function(b){return b.origin;}))
-    +rows('품종',countBy(bs,function(b){return b.variety;}))
-    +rows('가공',countBy(bs,function(b){return normProcess(b.process);}));
+  html+=rows('로스터리',withAvg(function(b){return b.roaster;}),{avg:true})+rows('산지',withAvg(function(b){return b.origin;}),{avg:true})
+    +rows('품종',withAvg(function(b){return b.variety;}),{avg:true})
+    +rows('가공',withAvg(function(b){return normProcess(b.process);}),{avg:true});
   var rl=[1,2,3,4,5].map(function(i){return [Object.keys(ROAST_INDEX)[i-1],bs.filter(function(b){return roastLevelIndex(b.roastLevel)===i;}).length,ROAST_PALETTE[i-1]];});
   if(rl.some(function(x){return x[1];})) html+=rows('배전도',rl,{all:true});
   var rh=aggRating(bs);
