@@ -69,7 +69,7 @@ function vMenu() {
   const show = on.filter((b) => !S.taste || C.landsOf(b).includes(S.taste) || C.notes(b).some((n) => (C.tasteOf(n) || {}).k === S.taste)).sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
   const chip = (v, l, i) => `<button class="chip" data-a="taste" data-v="${E(v)}" aria-pressed="${S.taste === v}">${i}${E(l)}</button>`;
   const band = (b) => `<button class="band${b.featured ? " pick" : ""}" ${cvar(b)} data-a="open" data-v="${E(b.id)}">
-    <span class="land">${land(b, 24)}${b.featured ? `<em>오늘의 추천</em>` : ""}${logo(b, 96, 56)}</span><h2>${E(b.name)}</h2>
+    <span class="land">${land(b, 24)}${b.featured ? `<em>오늘의 추천</em>` : ""}${logo(b, 96, 56)}</span><h2 class="fit">${E(C.bare(b.name))}</h2>
     ${noteChips(b, b.featured ? 44 : 36, 6)}<span class="ft">${b.process ? `<span>${E(b.process)}</span>` : ""}${see("rating") && b.rating ? `<span>★ ${E(b.rating)}</span>` : ""}<span>${E(cupTxt(b))}</span></span></button>`;
   return `<header class="top"><div><h1>${E(D.settings.cafeName || "OZY HOUSE")}</h1><p>${E(D.settings.cafeDesc || "")}</p></div>
     ${isMe() ? `<button class="btn sm" data-a="guest">${S.guest ? "내 화면으로" : "손님 화면"}</button>` : ""}${own() ? `<button class="btn sm" data-a="sheet" data-v="settings">설정</button>` : ""}
@@ -88,7 +88,7 @@ function vBeans() {
   g.empty.sort((a, b) => last(b).localeCompare(last(a))); g.old.sort((a, b) => last(b).localeCompare(last(a)));
   g.ready.sort((a, b) => (num(a.remaining) ?? 1e9) - (num(b.remaining) ?? 1e9));
   const row = (b) => { const r = num(b.remaining), t = num(b.totalAmount), d = C.daysFrom(b.roastDate), p = C.phase(b), lv = p === "ready" || p === "rest";
-    return `<button class="bean" ${cvar(b)} data-a="open" data-v="${E(b.id)}">${tile(b)}<span><b>${E(b.name)}</b><span class="mute">${land(b, 16)}${lv && d !== null ? ` 로스팅 ${d}일째` : ""}${p === "rest" ? ` · ${md(C.readyOn(b))}부터` : ""}</span>
+    return `<button class="bean" ${cvar(b)} data-a="open" data-v="${E(b.id)}">${tile(b)}<span><b class="fit">${E(C.bare(b.name))}</b><span class="mute">${land(b, 16)}${lv && d !== null ? ` 로스팅 ${d}일째` : ""}${p === "rest" ? ` · ${md(C.readyOn(b))}부터` : ""}</span>
       ${lv && r !== null && t ? `<span class="bar" style="display:block"><span style="width:${Math.min(100, (r / t) * 100)}%"></span></span>` : ""}</span>
       <span class="g num">${lv ? (r !== null ? n1(r) + "g" : "") : b.rating ? "★ " + E(b.rating) : ""}<small>${lv ? E(cupTxt(b)) : ""}</small></span></button>`; };
   const sum = [...g.ready, ...g.rest].reduce((s, b) => s + (num(b.remaining) || 0), 0);
@@ -236,7 +236,10 @@ function paint() {
   if (!own() && S.tab !== "menu") S.tab = "menu";
   const b = S.bean && bean(S.bean);
   a.innerHTML = `<main class="page">${b ? vBean(b) : { menu: vMenu, beans: vBeans, brew: vBrew, log: vLog, recipes: vRecipes }[S.tab]()}</main>${own() ? `<nav class="nav" aria-label="화면"><div>${TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${k === "brew" ? "go" : ""}" ${S.tab === k ? 'aria-current="page"' : ""}>${ico(TABI[k])}${l}</button>`).join("")}</div></nav>` : ""}`;
+  fit();
 }
+// 이름 칸은 늘 두 줄 높이다. 넘치는 이름만 글자를 줄여 같은 칸에 세 줄로 넣는다.
+function fit() { const l = [...document.querySelectorAll("#app .fit")]; for (const e of l) e.classList.remove("long"); const o = l.filter((e) => e.scrollHeight > e.clientHeight + 2); for (const e of o) e.classList.add("long"); }
 function paintLayer() {
   const l = $("#layer"), sh = l.querySelector(".sheet"), y = sh && sh.dataset.k === S.sheet ? sh.scrollTop : 0;
   document.body.style.overflow = S.sheet || S.slip ? "hidden" : "";
@@ -338,6 +341,7 @@ export function start(store) {
   addEventListener("input", (e) => { const d = e.target.dataset; if (d.f) S.f[d.f] = e.target.value; else if (d.s) S.f.steps[d.s][d.k] = e.target.value; });
   addEventListener("change", (e) => { if (e.target.type === "file") pick(e.target); });
   addEventListener("keydown", (e) => { if (e.key === "Escape" && S.sheet && !S.busy && !FORMS.includes(S.sheet)) close(); });
+  addEventListener("resize", fit); if (document.fonts) document.fonts.addEventListener("loadingdone", fit);
   addEventListener("popstate", () => { if (S.sheet) { S.sheet = null; S.f = {}; } readUrl(); all(); });
   S.sent = disk.get("ozy-sent"); if (S.sent && Date.now() - S.sent.at > 432e5) S.sent = null;
   S.inbox = disk.get("ozy-in");

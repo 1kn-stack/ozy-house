@@ -168,7 +168,7 @@ export function readPour(text) { // 돌아온 결과. 모르는 값은 버린다
 
 // ── 님뽑 ── 님뽑의 백업 파일(version 3)과 같은 형식으로 주고받는다.
 const ROAST = { 라이트: "LIGHT", 미디엄라이트: "MEDIUM LIGHT", 미디엄: "MEDIUM", 미디엄다크: "MEDIUM DARK", 다크: "DARK" };
-const bare = (name) => { let n = String(name || "").trim(); for (const k of LANDS) if (n.startsWith(k + " ")) return n.slice(k.length).trim(); return n; };
+export const bare = (name) => { let n = String(name || "").trim(); for (const k of LANDS) if (n.startsWith(k + " ")) return n.slice(k.length).trim(); return n; };
 export function toLabel(b) {
   const lands = landsOf(b), en = (k) => FLAGS[k][0], blend = /블렌드/.test(`${b.origin || ""} ${b.name || ""}`) || lands.length > 1;
   const o = { type: blend ? "blend" : "single", roaster: b.roaster || "", notesKo: notes(b).join(" · "), roastDate: b.roastDate || "", roastLevel: ROAST[b.roastLevel] || b.roastLevel || "", weightG: num(b.totalAmount) ?? "" };
