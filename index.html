@@ -1305,7 +1305,7 @@ let S = {
   cafeNameDraft:"", cafeDescDraft:"",
   route:{type:"landing"}, routeLoading:false,
   publicFieldsDraft:null,
-  leisi:null, leisiBusy:false
+  leisi:null, leisiBusy:false, showOldDiary:false
 };
 window.S=S; // 인라인 핸들러(카페 이름·소개·시간대 입력)에서 사용
 
@@ -1665,6 +1665,7 @@ window.toggleStatus = async function(id){
   var next=b.status==="available"?"empty":"available";
   var upd={status:next};
   if(next==="empty")upd.emptyDate=localDateStr();
+  else if(b.legacy)upd.legacy=false; // 지난 원두를 다시 꺼내면 현재 목록으로
   await fuB(id,upd);
   showToast(next==="available"?"다시 보유로 변경됐어요":"소진 처리됐어요");
 };
@@ -1861,22 +1862,12 @@ window.leisiFile = function(input){
   rd.readAsText(f);
 };
 window.leisiCancel = function(){S.leisi=null;render();};
-window.downloadBackup = function(){
-  var blob=new Blob([JSON.stringify({kind:"ozy-backup",v:1,at:new Date().toISOString(),beans:beans,diary:diaries},null,1)],{type:"application/json"});
-  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="ozy-backup-"+localDateStr()+".json";
-  document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href);},10000);
-};
-// mode: "keep" 기존 보유 원두를 소진 처리 | "delete" 기존 원두·일기 삭제 | "" 새로 고침만
-window.leisiImport = async function(mode){
+// 첫 가져오기에서는 기존 원두·일기를 지우지 않고 legacy로 표시해 따로 보관하고 새로 시작한다
+window.leisiImport = async function(){
   if(!isOwner){showToast("권한이 없습니다");return;}
   var d=S.leisi;if(!d||S.leisiBusy)return;
-  var oldB=beans.filter(function(b){return !isLeisi(b);}), oldD=diaries.filter(function(x){return !isLeisi(x);});
-  // 기존 내용 정리는 첫 가져오기에서만 (이후에 직접 쓴 기록을 지우지 않도록)
-  if(mode&&beans.some(isLeisi)) mode="";
-  if(mode==="delete"){
-    if(!confirm("기존 원두 "+oldB.length+"종과 일기 "+oldD.length+"개를 삭제할까요?\n되돌릴 수 없어요. 먼저 백업 파일이 저장됩니다.")) return;
-    downloadBackup();
-  }
+  var first=!beans.some(isLeisi);
+  var oldB=first?beans.slice():[], oldD=first?diaries.slice():[];
   S.leisiBusy=true;render();
   try{
     var ops=[];
@@ -1898,11 +1889,12 @@ window.leisiImport = async function(mode){
       else if(!cur.rating&&x.rating) data.rating=x.rating;
       ops.push(function(b){b.set(doc(db,"diary",id),data,{merge:true});});
     });
-    if(mode==="keep") oldB.forEach(function(o){if(o.status==="available")ops.push(function(b){b.update(doc(db,"beans",o.id),{status:"empty",emptyDate:localDateStr()});});});
-    if(mode==="delete"){
-      oldB.forEach(function(o){ops.push(function(b){b.delete(doc(db,"beans",o.id));});});
-      oldD.forEach(function(o){ops.push(function(b){b.delete(doc(db,"diary",o.id));});});
-    }
+    oldB.forEach(function(o){
+      var u={legacy:true};
+      if(o.status==="available"){u.status="empty";u.emptyDate=localDateStr();}
+      ops.push(function(b){b.update(doc(db,"beans",o.id),u);});
+    });
+    oldD.forEach(function(o){ops.push(function(b){b.update(doc(db,"diary",o.id),{legacy:true});});});
     // 새 내용을 먼저 넣고 정리는 뒤에. 450건씩 나눠 저장
     for(var i=0;i<ops.length;i+=450){
       var batch=writeBatch(db);
@@ -1927,12 +1919,9 @@ function rLeisiSection(){
   h+='<div style="font-size:13px;color:var(--t1);margin-top:10px;line-height:1.7;">보유 원두 '+av.length+'종 · 다 쓴 원두 '+(d.beans.length-av.length)+'종 · 추출 기록 '+d.brews.length+'잔</div>'
     +'<div style="font-size:12px;color:var(--t2);line-height:1.8;margin-top:6px;">'+av.map(function(b){return esc(b.data.name)+' <span style="color:var(--t3);">'+(b.data.remaining==null?'':b.data.remaining+'g')+'</span>';}).join('<br>')+'</div>';
   if(first){
-    var oa=beans.filter(function(b){return b.status==="available";}).length;
-    h+='<button onclick="leisiImport(\'keep\')" style="'+BT+'background:var(--h1);color:var(--bg);">가져오고 기존 내용은 보관</button>'
-      +'<div style="font-size:11px;color:var(--t3);margin-top:5px;">지금 보유 중인 '+oa+'종은 소진 처리되고, 예전 원두와 일기는 남아요</div>'
-      +'<button onclick="leisiImport(\'delete\')" style="'+BT+'background:rgba(255,59,48,0.10);color:#ff3b30;">가져오고 기존 내용은 삭제</button>'
-      +'<div style="font-size:11px;color:var(--t3);margin-top:5px;">기존 원두 '+beans.length+'종과 일기 '+diaries.length+'개를 지워요. 백업 파일이 먼저 저장돼요</div>';
-  } else h+='<button onclick="leisiImport(\'\')" style="'+BT+'background:var(--h1);color:var(--bg);">새로 고침</button>';
+    h+='<button onclick="leisiImport()" style="'+BT+'background:var(--h1);color:var(--bg);">새로 시작하기</button>'
+      +'<div style="font-size:11px;color:var(--t3);margin-top:5px;line-height:1.6;">기존 원두 '+beans.length+'종과 일기 '+diaries.length+'개는 지우지 않고 "지난 원두 · 지난 일기"에 보관해요</div>';
+  } else h+='<button onclick="leisiImport()" style="'+BT+'background:var(--h1);color:var(--bg);">새로 고침</button>';
   return h+'<button onclick="leisiCancel()" style="'+BT+'background:none;color:var(--t3);font-weight:400;">취소</button>';
 }
 window.deleteDiary = async function(id){
@@ -2391,29 +2380,32 @@ function rMenu(){
 
 
 function rArchive(){
-  var fil;
+  // 새로 시작하기 전 원두(legacy)는 "지난 원두" 필터에서만 보인다
+  var fil, cur=beans.filter(function(b){return !b.legacy;}), old=beans.filter(function(b){return b.legacy;});
   if(S.filter==="degassing"){
-    fil=beans.filter(function(b){return b.status==="available"&&getDegasInfo(b).status==="degassing";});
+    fil=cur.filter(function(b){return b.status==="available"&&getDegasInfo(b).status==="degassing";});
+  } else if(S.filter==="legacy"){
+    fil=old;
   } else if(S.filter==="all"){
-    fil=beans;
+    fil=cur;
   } else if(S.filter==="available"){
-    fil=beans.filter(function(b){return b.status==="available"&&getDegasInfo(b).status!=="degassing";});
+    fil=cur.filter(function(b){return b.status==="available"&&getDegasInfo(b).status!=="degassing";});
   } else {
-    fil=beans.filter(function(b){return b.status===S.filter;});
+    fil=cur.filter(function(b){return b.status===S.filter;});
   }
-  var degasingCount=beans.filter(function(b){return b.status==="available"&&getDegasInfo(b).status==="degassing";}).length;
+  var degasingCount=cur.filter(function(b){return b.status==="available"&&getDegasInfo(b).status==="degassing";}).length;
   var filters=[
     {v:"all",l:"전체"},
     {v:"available",l:"보유"},
     {v:"degassing",l:"🫧 디개싱"+(degasingCount?" "+degasingCount:"")},
     {v:"empty",l:"소진"},
-  ];
-  var availCount=beans.filter(function(b){return b.status==="available"&&getDegasInfo(b).status!=="degassing";}).length;
-  var degasCount2=beans.filter(function(b){return b.status==="available"&&getDegasInfo(b).status==="degassing";}).length;
-  var emptyCount=beans.filter(function(b){return b.status==="empty";}).length;
+  ].concat(old.length?[{v:"legacy",l:"🗄 지난 원두 "+old.length}]:[]);
+  var availCount=cur.filter(function(b){return b.status==="available"&&getDegasInfo(b).status!=="degassing";}).length;
+  var degasCount2=cur.filter(function(b){return b.status==="available"&&getDegasInfo(b).status==="degassing";}).length;
+  var emptyCount=cur.filter(function(b){return b.status==="empty";}).length;
   var html='<div style="background:var(--bg);padding:20px 22px 14px;position:sticky;top:0;z-index:50;">'
     +'<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:2px;">'+'<div class="bebas" style="font-size:36px;color:var(--t1);">BEAN ARCHIVE</div>'+'<button class="theme-toggle" onclick="toggleTheme()" style="background:var(--ibg);backdrop-filter:blur(10px);border:0.5px solid rgba(255,255,255,0.20);width:30px;height:30px;border-radius:50%;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;transition:all .18s;" title="테마 전환">'+(localStorage.getItem('ozy-theme')==='light'?'🌙':'☀️')+'</button>'+'</div>'
-    +'<div style="color:var(--t3);font-size:12px;margin-top:2px;;">총 '+beans.length+'종 기록됨</div>'
+    +'<div style="color:var(--t3);font-size:12px;margin-top:2px;;">총 '+cur.length+'종 기록됨</div>'
     +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:14px;">'
     +'<div style="background:var(--card);border-radius:12px;padding:14px 10px;text-align:center;border:0.5px solid var(--ib);">'
     +'<div class="ozy-serif ozy-serif-lg" style="color:var(--ac);">'+availCount+'</div>'
@@ -2962,9 +2954,12 @@ function brewExtra(br){
   return (br.time?'<span style="opacity:0.5;">·</span><span>'+esc(br.time)+'</span>':'')
     +(br.recipeName?'<span style="opacity:0.5;">·</span><span>'+esc(br.recipeName)+'</span>':'');
 }
+window.toggleOldDiary=function(){S.showOldDiary=!S.showOldDiary;render();};
 function rDiary(){
+  // 새로 시작하기 전 일기(legacy)는 맨 아래 버튼을 눌렀을 때만 이어서 보인다
+  var list=diaries.filter(function(d){return !d.legacy;}), old=diaries.filter(function(d){return d.legacy;});
   var today=localDateStr();
-  var te=diaries.find(function(d){return d.date===today;});
+  var te=list.find(function(d){return d.date===today;});
   var MC={"☀️":"rgba(255,180,30,0.18)","🌧":"rgba(59,130,246,0.16)","😴":"rgba(139,92,246,0.16)","🎉":"rgba(251,146,60,0.18)","❄️":"rgba(96,165,250,0.16)","🌙":"rgba(99,102,241,0.16)","🌈":"rgba(34,197,94,0.15)","💪":"rgba(249,115,22,0.18)"};
   // [수정] streak 재계산 제거 → 캐싱된 cachedStreak 사용
   var streak = cachedStreak;
@@ -2976,7 +2971,7 @@ function rDiary(){
     +'<div style="margin-top:16px;background:rgba(255,200,60,0.10);border:1px solid rgba(255,200,60,0.22);border-radius:14px;padding:12px 16px;display:flex;align-items:center;gap:10px;">'
     +'<span style="font-size:24px;">'+(streak>=7?"🏆":streak>=3?"🔥":"☕")+'</span>'
     +'<div><div style="font-size:13px;font-weight:600;color:var(--t1);">'+sm+'</div>'
-    +'<div style="font-size:11px;color:var(--t3);margin-top:2px;">총 '+diaries.length+'개의 기록</div></div>'
+    +'<div style="font-size:11px;color:var(--t3);margin-top:2px;">총 '+list.length+'개의 기록</div></div>'
     +'</div></div><div style="padding:8px 14px calc(96px + env(safe-area-inset-bottom));">';
 
   if(!te){
@@ -3001,7 +2996,7 @@ function rDiary(){
         var KOR=["","한","두","세","네","다섯","여섯","일곱","여덟"];
         var countStr=cupCount<KOR.length?KOR[cupCount]+" 잔":cupCount+"잔";
         var yesterday=localDateStr(new Date(new Date(today).getTime()-86400000));
-        var yEntry=diaries.find(function(x){return x.date===yesterday;});
+        var yEntry=list.find(function(x){return x.date===yesterday;});
         var yCups=yEntry?(yEntry.cups&&yEntry.cups.length?yEntry.cups.length:(yEntry.beanId?1:0)):0;
         var particle=yCups===cupCount?"도":"은";
         return '<div style="font-size:15px;font-weight:700;color:var(--t1);">'+te.mood+' 오늘'+particle+' '+countStr+'</div>';
@@ -3027,7 +3022,7 @@ function rDiary(){
       +'</div>':'')+'</div></div></div>';
   }
 
-  var prev=diaries.filter(function(d){return d!==te;}); // 오늘 두 번째 기록부터는 아래 목록에 표시
+  var prev=list.filter(function(d){return d!==te;}).concat(S.showOldDiary?old:[]); // 오늘 두 번째 기록부터는 아래 목록에 표시
   if(prev.length) html+='<div style="font-size:9px;letter-spacing:2.5px;text-transform:uppercase;color:var(--t3);margin:16px 2px 8px;">이전 기록</div>';
   prev.forEach(function(d,i){
     var mc=MC[d.mood]||"rgba(255,255,255,0.07)";
@@ -3057,7 +3052,8 @@ function rDiary(){
       +'<button onclick="deleteDiary(\''+d.id+'\')" style="background:none;border:none;font-size:11px;color:var(--t3);cursor:pointer;font-family:inherit;">삭제</button>'
       +'</div>':'')+'</div></div></div>';
   });
-  if(!diaries.length) html+='<div style="text-align:center;padding:40px 0;color:var(--t3);"><div style="font-size:36px;margin-bottom:12px;">📝</div>아직 기록이 없어요</div>';
+  if(old.length) html+='<button onclick="toggleOldDiary()" style="width:100%;margin-top:8px;background:var(--ibg);color:var(--t2);border:0.5px solid var(--ib);border-radius:12px;padding:13px;font-size:13px;font-family:inherit;cursor:pointer;">🗄 지난 일기 '+old.length+'개 '+(S.showOldDiary?'접기':'보기')+'</button>';
+  if(!list.length&&!old.length) html+='<div style="text-align:center;padding:40px 0;color:var(--t3);"><div style="font-size:36px;margin-bottom:12px;">📝</div>아직 기록이 없어요</div>';
   // 오늘 기록이 이미 있으면 FAB 버튼으로 추가 기록 제공 (오너만)
   var fab = (te && isOwner)
     ? '<button onclick="openDiary()" style="position:fixed;bottom:80px;right:20px;width:52px;height:52px;border-radius:50%;background:var(--ac);color:#fff;font-size:22px;border:none;cursor:pointer;box-shadow:0 4px 20px rgba(255,159,10,0.4);z-index:80;display:flex;align-items:center;justify-content:center;">✍️</button>'
@@ -3637,7 +3633,7 @@ function beanFlavors(b){
 function getStatsBeans(scope){
   return scope==='lineup'
     ? beans.filter(function(b){return b.status==='available' && getDegasInfo(b).status!=='degassing';})
-    : beans.slice();
+    : beans.filter(function(b){return !b.legacy;});
 }
 function statsMode(){ return (typeof document!=='undefined'&&document.body&&document.body.classList.contains('light'))?'light':'dark'; }
 
