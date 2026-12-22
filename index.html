@@ -360,7 +360,7 @@ body.light .diary-mc-hdr{filter:saturate(1.4) brightness(0.96);}
 <div id="app"></div>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, collection, doc, getDoc, addDoc, updateDoc, deleteDoc, setDoc, onSnapshot, runTransaction, deleteField } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, collection, doc, getDoc, addDoc, updateDoc, deleteDoc, setDoc, onSnapshot, runTransaction, deleteField, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 // firebase-auth 는 ensureAuth()에서 동적 import — 방문자에게는 로딩하지 않음 (perf-lazy-auth)
 
 const WK = "https://ozy-house-proxy.okgo-levelup.workers.dev";
@@ -1304,8 +1304,10 @@ let S = {
   tzDraft:null,
   cafeNameDraft:"", cafeDescDraft:"",
   route:{type:"landing"}, routeLoading:false,
-  publicFieldsDraft:null
+  publicFieldsDraft:null,
+  leisi:null, leisiBusy:false
 };
+window.S=S; // 인라인 핸들러(카페 이름·소개·시간대 입력)에서 사용
 
 // ── [수정] streak 계산을 렌더 외부에서 캐싱
 function calcStreak(ds){
@@ -1320,7 +1322,7 @@ function calcStreak(ds){
 
 onSnapshot(BC, s=>{beans=s.docs.map(d=>({id:d.id,...d.data()}));render();});
 onSnapshot(DC, s=>{
-  diaries=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.date.localeCompare(a.date));
+  diaries=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.date.localeCompare(a.date)||(b.ts||0)-(a.ts||0));
   cachedStreak=calcStreak(diaries);
   render();
 });
@@ -1358,7 +1360,7 @@ function stockTotals(list){
 // 이 일기에서 뺄 양: 원두가 선택된 잔마다 원두량 1회분
 function stockWant(cups,brewing){
   if(!settings.trackRemaining||!brewing) return {};
-  var g=Number(brewing.dose)||15; // 비워두면 저장 기본값(15g)과 같게
+  var g=Number(brewing.dose)||0;
   return stockTotals((cups||[]).map(function(c){return {beanId:c.beanId,g:g};}));
 }
 // 이전 차감분을 되돌리고 새로 뺀 결과. 잔량보다 많이 빼지 않고, 실제로 뺀 양만 기록한다
@@ -1425,10 +1427,11 @@ function avgDose(beanId){
 function stockPreview(){
   var f=S.diaryForm, d=S.diaryEditId?diaries.find(function(x){return x.id===S.diaryEditId;}):null;
   if(!settings.trackRemaining||!f.brewing||!f.brewing.active) return "";
+  if(d&&d.leisiId) return "레지피디아에서 이미 차감된 기록이라 잔량은 바뀌지 않아요";
   if(d&&!Array.isArray(d.stock)) return "잔량 추적 전에 쓴 기록이라 잔량은 바뀌지 않아요";
   var prev=stockTotals(d&&d.stock), want=stockWant(f.cups,f.brewing);
   var ids=Object.keys(Object.assign({},prev,want));
-  if(!ids.length) return "원두를 고르면 잔량에서 자동으로 빠져요";
+  if(!ids.length) return "원두와 원두량을 넣으면 잔량에서 자동으로 빠져요";
   return ids.map(function(bid){
     var b=beans.find(function(x){return x.id===bid;}); if(!b) return "";
     var c=stockCalc(b,prev[bid],want[bid]);
@@ -1705,7 +1708,8 @@ window.brewingInput = function(k,v){
 };
 window.brewingStep = function(k,d){
   var br=S.diaryForm.brewing;if(!br)return;
-  br[k]=Math.max(1,r1((parseFloat(br[k])||0)+d));render();
+  var cur=parseFloat(br[k]);
+  br[k]=cur?Math.max(1,r1(cur+d)):({dose:15,water:240,temp:92})[k];render();
 };
 window.brewingMethod = function(m){S.diaryForm.brewing.method=S.diaryForm.brewing.method===m?"":m;render();};
 // 카페명
@@ -1795,7 +1799,7 @@ window.openDiaryEdit = function(id){
   // cups 배열 복원 (기존 beanId/beanId2 호환)
   var cups=d.cups&&d.cups.length?d.cups:[{beanId:d.beanId||"",brewType:d.brewType||"hot"}];
   if(!d.cups&&d.beanId2) cups.push({beanId:d.beanId2,brewType:d.brewType2||"hot"});
-  S.diaryForm={mood:d.mood||"☀️",cups:cups,note:d.note||"",rating:d.rating||4,
+  S.diaryForm={mood:d.mood||"☀️",cups:cups,note:d.note||"",rating:d.rating!=null?d.rating:4,
                brewing:d.brewing?Object.assign({active:true},d.brewing):{active:false,method:"",dose:15,water:240,temp:92,grindNote:""}};
   S.showDiary=true;
   render();setTimeout(function(){var el=document.getElementById("diary-note");if(el)el.focus();},100);
@@ -1822,9 +1826,11 @@ window.saveDiary = async function(){
   var data={mood:f.mood,beanId:cups[0].beanId,beanName:cups[0].beanName,note:f.note,rating:f.rating,brewType:cups[0].brewType,cups:cups};
   // Phase 1: brewing 선택 필드
   if(hasBrewing){
-    data.brewing={method:f.brewing.method||"",dose:Number(f.brewing.dose)||15,
-                  water:Number(f.brewing.water)||240,temp:Number(f.brewing.temp)||92,
+    // 비워 둔 값은 지어내지 않고 null로 저장
+    data.brewing={method:f.brewing.method||"",dose:Number(f.brewing.dose)||null,
+                  water:Number(f.brewing.water)||null,temp:Number(f.brewing.temp)||null,
                   grindNote:f.brewing.grindNote||""};
+    ["time","recipeName"].forEach(function(k){if(f.brewing[k])data.brewing[k]=f.brewing[k];});
   }
   var editId=S.diaryEditId;
   if(!editId){data.date=localDateStr();data.ts=Date.now();}
@@ -1838,6 +1844,97 @@ window.saveDiary = async function(){
     showToast("저장하지 못했어요. 연결을 확인하고 다시 눌러주세요");
   }finally{diaryBusy=false;}
 };
+// ── 레지피디아 가져오기
+// 문서 id를 leisi-<원두>, leisi-brew-<기록>으로 고정해 여러 번 가져와도 중복되지 않는다.
+// 이미 있는 문서는 레지피디아 항목만 새로 고치고, 여기서 쓴 별점·메모·소감·기분은 그대로 둔다.
+function isLeisi(x){return x.id.indexOf("leisi-")===0;}
+window.leisiFile = function(input){
+  var f=input.files&&input.files[0];if(!f)return;
+  var rd=new FileReader();
+  rd.onload=function(){
+    try{
+      var d=JSON.parse(rd.result);
+      if(d.kind!=="ozy-leisipedia"||!Array.isArray(d.beans)||!Array.isArray(d.brews)) throw new Error("형식");
+      S.leisi=d;render();
+    }catch(e){showToast("레지피디아 가져오기 파일이 아니에요");}
+  };
+  rd.readAsText(f);
+};
+window.leisiCancel = function(){S.leisi=null;render();};
+window.downloadBackup = function(){
+  var blob=new Blob([JSON.stringify({kind:"ozy-backup",v:1,at:new Date().toISOString(),beans:beans,diary:diaries},null,1)],{type:"application/json"});
+  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="ozy-backup-"+localDateStr()+".json";
+  document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href);},10000);
+};
+// mode: "keep" 기존 보유 원두를 소진 처리 | "delete" 기존 원두·일기 삭제 | "" 새로 고침만
+window.leisiImport = async function(mode){
+  if(!isOwner){showToast("권한이 없습니다");return;}
+  var d=S.leisi;if(!d||S.leisiBusy)return;
+  var oldB=beans.filter(function(b){return !isLeisi(b);}), oldD=diaries.filter(function(x){return !isLeisi(x);});
+  // 기존 내용 정리는 첫 가져오기에서만 (이후에 직접 쓴 기록을 지우지 않도록)
+  if(mode&&beans.some(isLeisi)) mode="";
+  if(mode==="delete"){
+    if(!confirm("기존 원두 "+oldB.length+"종과 일기 "+oldD.length+"개를 삭제할까요?\n되돌릴 수 없어요. 먼저 백업 파일이 저장됩니다.")) return;
+    downloadBackup();
+  }
+  S.leisiBusy=true;render();
+  try{
+    var ops=[];
+    // 여기서 직접 기록해 뺀 양은 레지피디아 잔량에서 한 번 더 뺀다
+    var local={};
+    diaries.forEach(function(x){var t=stockTotals(x.stock);Object.keys(t).forEach(function(k){local[k]=(local[k]||0)+t[k];});});
+    d.beans.forEach(function(x){
+      var id="leisi-"+x.id, cur=beans.find(function(b){return b.id===id;});
+      var data=Object.assign({},x.data,{leisiId:x.id});
+      if(data.remaining!=null) data.remaining=Math.max(0,r1(data.remaining-(local[id]||0)));
+      if(!cur) Object.assign(data,{myNote:"",rating:0,guestNotes:[]});
+      ops.push(function(b){b.set(doc(db,"beans",id),data,{merge:true});});
+    });
+    d.brews.forEach(function(x){
+      var id="leisi-brew-"+x.id, cur=diaries.find(function(q){return q.id===id;}), bid="leisi-"+x.beanId;
+      var data={leisiId:x.id,date:x.date,ts:x.ts,beanId:bid,beanName:x.beanName,brewType:x.brewType,
+                cups:[{beanId:bid,beanName:x.beanName,brewType:x.brewType}],brewing:x.brewing};
+      if(!cur) Object.assign(data,{mood:"☕",note:"",rating:x.rating||0});
+      else if(!cur.rating&&x.rating) data.rating=x.rating;
+      ops.push(function(b){b.set(doc(db,"diary",id),data,{merge:true});});
+    });
+    if(mode==="keep") oldB.forEach(function(o){if(o.status==="available")ops.push(function(b){b.update(doc(db,"beans",o.id),{status:"empty",emptyDate:localDateStr()});});});
+    if(mode==="delete"){
+      oldB.forEach(function(o){ops.push(function(b){b.delete(doc(db,"beans",o.id));});});
+      oldD.forEach(function(o){ops.push(function(b){b.delete(doc(db,"diary",o.id));});});
+    }
+    // 새 내용을 먼저 넣고 정리는 뒤에. 450건씩 나눠 저장
+    for(var i=0;i<ops.length;i+=450){
+      var batch=writeBatch(db);
+      ops.slice(i,i+450).forEach(function(f){f(batch);});
+      await batch.commit();
+    }
+    S.leisi=null;
+    showToast("원두 "+d.beans.length+"종, 기록 "+d.brews.length+"잔을 가져왔어요 ✅");
+  }catch(err){
+    console.error("[leisi] import error:",err);
+    showToast("가져오지 못했어요. 다시 눌러주세요");
+  }finally{S.leisiBusy=false;render();}
+};
+function rLeisiSection(){
+  var d=S.leisi, first=!beans.some(isLeisi);
+  var BT='width:100%;border:none;border-radius:12px;padding:13px;font-size:14px;font-family:inherit;font-weight:700;cursor:pointer;margin-top:10px;';
+  var h='<div style="font-size:14px;color:var(--t1);font-weight:500;">레지피디아 가져오기</div>';
+  if(S.leisiBusy) return h+'<div style="font-size:12px;color:var(--t3);margin-top:8px;">저장하는 중...</div>';
+  if(!d) return h+'<div style="font-size:12px;color:var(--t3);margin-top:2px;">가져오기 파일(.json)을 고르면 저장 전에 내용을 확인할 수 있어요</div>'
+    +'<label style="'+BT+'display:block;text-align:center;box-sizing:border-box;background:var(--h1);color:var(--bg);">파일 고르기<input type="file" accept=".json,application/json" onchange="leisiFile(this)" style="display:none;"></label>';
+  var av=d.beans.filter(function(b){return b.data.status==="available";});
+  h+='<div style="font-size:13px;color:var(--t1);margin-top:10px;line-height:1.7;">보유 원두 '+av.length+'종 · 다 쓴 원두 '+(d.beans.length-av.length)+'종 · 추출 기록 '+d.brews.length+'잔</div>'
+    +'<div style="font-size:12px;color:var(--t2);line-height:1.8;margin-top:6px;">'+av.map(function(b){return esc(b.data.name)+' <span style="color:var(--t3);">'+(b.data.remaining==null?'':b.data.remaining+'g')+'</span>';}).join('<br>')+'</div>';
+  if(first){
+    var oa=beans.filter(function(b){return b.status==="available";}).length;
+    h+='<button onclick="leisiImport(\'keep\')" style="'+BT+'background:var(--h1);color:var(--bg);">가져오고 기존 내용은 보관</button>'
+      +'<div style="font-size:11px;color:var(--t3);margin-top:5px;">지금 보유 중인 '+oa+'종은 소진 처리되고, 예전 원두와 일기는 남아요</div>'
+      +'<button onclick="leisiImport(\'delete\')" style="'+BT+'background:rgba(255,59,48,0.10);color:#ff3b30;">가져오고 기존 내용은 삭제</button>'
+      +'<div style="font-size:11px;color:var(--t3);margin-top:5px;">기존 원두 '+beans.length+'종과 일기 '+diaries.length+'개를 지워요. 백업 파일이 먼저 저장돼요</div>';
+  } else h+='<button onclick="leisiImport(\'\')" style="'+BT+'background:var(--h1);color:var(--bg);">새로 고침</button>';
+  return h+'<button onclick="leisiCancel()" style="'+BT+'background:none;color:var(--t3);font-weight:400;">취소</button>';
+}
 window.deleteDiary = async function(id){
   if(diaryBusy)return;
   if(!isOwner){showToast("권한이 없습니다");return;}
@@ -2860,6 +2957,11 @@ function rGuest(){
     +'</div></div>';
 }
 
+// 추출 시간·레시피 이름 (레지피디아에서 가져온 기록)
+function brewExtra(br){
+  return (br.time?'<span style="opacity:0.5;">·</span><span>'+esc(br.time)+'</span>':'')
+    +(br.recipeName?'<span style="opacity:0.5;">·</span><span>'+esc(br.recipeName)+'</span>':'');
+}
 function rDiary(){
   var today=localDateStr();
   var te=diaries.find(function(d){return d.date===today;});
@@ -2914,6 +3016,7 @@ function rDiary(){
         +(te.brewing.water?'<span style="color:var(--t2);">·</span><span>'+te.brewing.water+'ml</span>':'')
         +(te.brewing.temp?'<span style="color:var(--t2);">·</span><span>'+te.brewing.temp+'°C</span>':'')
         +(te.brewing.grindNote?'<span style="color:var(--t2);">·</span><span style="color:var(--ac);">'+esc(te.brewing.grindNote)+'</span>':'')
+        +brewExtra(te.brewing)
         +'</div>':'')
       +'<div style="font-size:14px;color:var(--t1);line-height:1.8;white-space:pre-wrap;">'+esc(te.note)+'</div>'
       +'<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">'
@@ -2924,7 +3027,7 @@ function rDiary(){
       +'</div>':'')+'</div></div></div>';
   }
 
-  var prev=diaries.filter(function(d){return d.date!==today;});
+  var prev=diaries.filter(function(d){return d!==te;}); // 오늘 두 번째 기록부터는 아래 목록에 표시
   if(prev.length) html+='<div style="font-size:9px;letter-spacing:2.5px;text-transform:uppercase;color:var(--t3);margin:16px 2px 8px;">이전 기록</div>';
   prev.forEach(function(d,i){
     var mc=MC[d.mood]||"rgba(255,255,255,0.07)";
@@ -2944,6 +3047,7 @@ function rDiary(){
         +(d.brewing.dose?(d.brewing.method?'<span style="opacity:0.5;">·</span>':'')+'<span>'+d.brewing.dose+'g</span>':'')
         +(d.brewing.water?'<span style="opacity:0.5;">·</span><span>'+d.brewing.water+'ml</span>':'')
         +(d.brewing.grindNote?'<span style="opacity:0.5;">·</span><span style="color:var(--ac);">'+esc(d.brewing.grindNote)+'</span>':'')
+        +brewExtra(d.brewing)
         +'</div>':'')
       +'<div style="font-size:13px;color:var(--t1);line-height:1.7;white-space:pre-wrap;">'+esc(d.note)+'</div>'
       +'<div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;">'
@@ -3277,7 +3381,8 @@ function rAdmin(){
   if(at==="data"){
     var settingsJson=JSON.stringify(settings,null,2);
     var migState=S.migrateState||"idle"; // idle | running | done | error
-    body+='<p style="'+SEC_LBL+'">원두 데이터 정규화</p>'
+    body+=(isOwner?'<p style="'+SEC_LBL+'">가져오기</p><div style="'+CARD+'padding:14px 16px;">'+rLeisiSection()+'</div>':'')
+      +'<p style="'+SEC_LBL+'">원두 데이터 정규화</p>'
       +'<div style="'+CARD+'">'
       +'<div style="'+ROW+'">'
       +'<div>'
