@@ -1,4 +1,5 @@
 // 화면과 저장소가 함께 쓰는 계산. DOM·네트워크를 쓰지 않는다.
+import { FLAGS } from "./flags.js";
 export const r1 = (n) => Math.round(n * 10) / 10;
 export const num = (v) => { if (v === "" || v == null) return null; const n = parseFloat(String(v).replace(",", ".")); return Number.isFinite(n) ? n : null; };
 export const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -36,17 +37,45 @@ export const readyOn = (b) => addDays(b.roastDate, num(b.degasDays));
 export const notes = (b) => (Array.isArray(b.flavor) ? b.flavor : String(b.flavor || "").split(/[,/·]/)).map((x) => String(x).trim()).filter(Boolean);
 
 export const TASTE = [
-  { k: "flower", l: "꽃·티", bg: "#cdbcf5", ink: "#22143f", re: /자스민|재스민|라벤더|장미|플로럴|꽃|블라썸|블로섬|베르가못|홍차|얼그레이|우롱|녹차|허브|히비스커스|엘더/ },
-  { k: "berry", l: "베리·와인", bg: "#b3243f", ink: "#fff1f0", re: /베리|딸기|체리|포도|와인|카시스|커런트|자두|석류|머스캣|무화과/ },
-  { k: "citrus", l: "시트러스", bg: "#f7cb3e", ink: "#2e2200", re: /레몬|오렌지|라임|자몽|귤|유자|시트러스|만다린|탄제린|한라봉/ },
-  { k: "fruit", l: "과일", bg: "#ff9f80", ink: "#3b1204", re: /복숭아|피치|망고|파인애플|살구|리치|패션|사과|서양배|멜론|수박|구아바|파파야|바나나|키위|열대|황도|백도|트로피컬/ },
-  { k: "sweet", l: "달콤·고소", bg: "#6b3a22", ink: "#ffeddd", re: /꿀|캐러멜|카라멜|초콜|카카오|코코아|바닐라|설탕|시럽|견과|아몬드|헤이즐|너트|땅콩|곡물|토피|누가|크림|사탕|젤리/ },
+  { k: "flower", l: "꽃·티", cat: "floral", re: /자스민|재스민|라벤더|장미|플로럴|꽃|블라썸|블로섬|베르가못|홍차|얼그레이|우롱|녹차|허브|히비스커스|엘더/ },
+  { k: "berry", l: "베리·와인", cat: "fruity-berry-red", re: /베리|딸기|체리|포도|와인|카시스|커런트|자두|석류|머스캣|무화과/ },
+  { k: "citrus", l: "시트러스", cat: "fruity-citrus", re: /레몬|오렌지|라임|자몽|귤|유자|시트러스|만다린|탄제린|한라봉/ },
+  { k: "fruit", l: "과일", cat: "fruity-stone", re: /복숭아|피치|망고|파인애플|살구|리치|패션|사과|서양배|멜론|수박|구아바|파파야|바나나|키위|열대|황도|백도|트로피컬/ },
+  { k: "sweet", l: "달콤·고소", cat: "sweet", re: /꿀|캐러멜|카라멜|초콜|카카오|코코아|바닐라|설탕|시럽|견과|아몬드|헤이즐|호두|너트|땅콩|곡물|토피|누가|크림|사탕|젤리/ },
 ];
-export const PLAIN = { k: "", l: "", bg: "#d8d6cf", ink: "#1d1c19" };
 export const tasteOf = (note) => TASTE.find((t) => t.re.test(note));
+
+// ── 원두 색 ── 컵노트마다 색을 하나씩 정하고, 앞의 세 가지를 이어 그라데이션을 만든다.
+// 모두 INK 글자가 읽히는 밝기로 맞춘 색이다.
+export const INK = "#20130c";
+const COLORS = [
+  [/청포도|샤인|라임|청사과|풋사과|키위|멜론|허니듀/, "#cbe35f"], [/녹차|말차|허브|레몬그라스|레몬밤|민트|바질|유칼립투스|모히또/, "#b4dd9c"],
+  [/블루베리|블랙베리|오디/, "#a9b0ff"], [/포도|머스캣|와인|카시스|블랙커런트/, "#cf9bf0"], [/자두|무화과|건포도|푸룬/, "#d79ad0"],
+  [/체리|석류|히비스커스/, "#ff8597"], [/딸기|라즈베리|크랜베리|커런트|베리/, "#ff94a2"], [/장미|로즈|작약/, "#ffb3cb"],
+  [/라벤더|라일락|제비꽃/, "#cbb6ff"], [/자스민|재스민|엘더|아카시아|흰꽃|플로럴|꽃|블라썸|블로섬/, "#e3d2ff"], [/얼그레이|베르가못/, "#d9d977"],
+  [/홍차|우롱|티$|차$/, "#e2b079"],
+  [/레몬|유자|파인애플/, "#ffe04a"], [/자몽|수박|구아바/, "#ff9f8a"],
+  [/오렌지|귤|만다린|탄제린|한라봉|시트러스/, "#ffb23f"], [/복숭아|피치|백도|황도|넥타린/, "#ffb59a"], [/살구|망고|파파야|패션|열대|트로피컬/, "#ffbf4d"],
+  [/리치|용과/, "#ffc3d2"], [/사과|서양배|배$/, "#e6dc6a"], [/바나나|바닐라|크림|화이트|밀키|마시멜로|요거트/, "#f8e2a4"],
+  [/꿀|시럽|엿/, "#ffc94f"], [/캐러멜|카라멜|토피|설탕|누가/, "#e6a75f"], [/초콜|카카오|코코아/, "#cf9a78"], [/견과|아몬드|헤이즐|호두|너트|땅콩|곡물|피칸/, "#dcb38a"],
+];
+const PLAIN = ["#e4e0d6", "#cfcabd"];
 // 색은 "플로럴"처럼 넓은 말보다 구체적인 컵노트를 먼저 따른다
 const broad = (n) => /^(플로럴|시트러스)$/.test(n);
-export const tone = (b) => { const l = notes(b); for (const n of [...l.filter((x) => !broad(x)), ...l.filter(broad)]) { const t = tasteOf(n); if (t) return t; } return PLAIN; };
+export function colorsOf(b) {
+  const l = notes(b), c = [];
+  for (const n of [...l.filter((x) => !broad(x)), ...l.filter(broad)]) { const m = COLORS.find((x) => x[0].test(n)); if (m && !c.includes(m[1])) c.push(m[1]); }
+  return !c.length ? PLAIN : c.length === 1 ? [c[0], "#fbeedd"] : c.slice(0, 3);
+}
+export const gradient = (b) => `linear-gradient(118deg, ${colorsOf(b).join(", ")})`;
+
+// ── 산지 ──
+const LANDS = Object.keys(FLAGS).sort((a, b) => b.length - a.length);
+export function landsOf(b) {
+  const find = (t) => { const l = []; for (const k of LANDS) if (t.includes(k)) { l.push([t.indexOf(k), k]); t = t.split(k).join("·".repeat(k.length)); } return l.sort((x, y) => x[0] - y[0]).map((x) => x[1]); };
+  const l = find(String(b.origin || "")); return l.length ? l : find(String(b.name || ""));
+}
+export const landOfEnglish = (t) => { const u = String(t || "").trim().toUpperCase(); return LANDS.find((k) => FLAGS[k][0] === u) || String(t || "").trim(); };
 
 // ── 기록 ──
 const ts = (d) => (typeof d.ts === "number" ? d.ts : d.ts && d.ts.seconds ? d.ts.seconds * 1000 : 0);
@@ -85,8 +114,14 @@ export function planImport(file, { beans, diary, recipes }) {
     for (const b of beans) put("beans", b.id, b.status === "available" ? { legacy: true, status: "empty", emptyDate: today() } : { legacy: true });
     for (const d of diary) put("diary", d.id, { legacy: true });
   }
-  const has = (l, id) => l.find((x) => x.id === id), used = {};
-  for (const d of diary) for (const [k, g] of Object.entries(ledger(d.stock))) used[k] = (used[k] || 0) + g;
+  const has = (l, id) => l.find((x) => x.id === id), used = {}, twin = new Set();
+  // POUR PACER로 내린 잔은 레지피디아에도 남는다. 앱에서 이미 기록했으면 같은 잔으로 묶고 두 번 빼지 않는다.
+  for (const d of diary) if (d.pour) {
+    const w = file.brews.find((w) => d.leisiBrew === w.id) || (!d.leisiBrew && file.brews.find((w) => !twin.has(w.id) && !has(diary, "leisi-brew-" + w.id) && !diary.some((x) => x.leisiBrew === w.id) && d.beanId === "leisi-" + w.beanId && d.date === w.date && d.brewType === w.brewType && Math.abs((num(d.brewing && d.brewing.dose) || 0) - (num(w.brewing.dose) || 0)) <= 1));
+    if (w) { twin.add(w.id); if (!d.leisiBrew) put("diary", d.id, { leisiBrew: w.id }); }
+  }
+  const counted = (d) => d.pour && (d.leisiBrew || ops.some((o) => o.id === d.id && o.data.leisiBrew));
+  for (const d of diary) if (!counted(d)) for (const [k, g] of Object.entries(ledger(d.stock))) used[k] = (used[k] || 0) + g;
   for (const b of file.beans) {
     const id = "leisi-" + b.id, old = has(beans, id), data = { ...b.data, leisiId: b.id };
     if (data.remaining != null && used[id]) data.remaining = Math.max(0, r1(data.remaining - used[id]));
@@ -95,6 +130,7 @@ export function planImport(file, { beans, diary, recipes }) {
     put("beans", id, data);
   }
   for (const w of file.brews) {
+    if (twin.has(w.id)) continue;
     const id = "leisi-brew-" + w.id, old = has(diary, id), beanId = "leisi-" + w.beanId;
     const data = { leisiId: w.id, date: w.date, ts: w.ts, beanId, beanName: w.beanName, brewType: w.brewType, cups: [{ beanId, beanName: w.beanName, brewType: w.brewType }], recipeId: w.recipeId ? "leisi-r-" + w.recipeId : "" };
     if (!old) Object.assign(data, { mood: "☕", note: "", rating: w.rating || 0 });
@@ -107,4 +143,50 @@ export function planImport(file, { beans, diary, recipes }) {
     put("settings", "recipes", { list: [...add, ...mine] });
   }
   return ops;
+}
+
+// ── POUR PACER ── 주소 뒤에 원두와 레시피를 붙여 보내고, 다 내리면 결과를 주소로 돌려받는다.
+export const b64 = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const unb64 = (t) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
+export const safeUrl = (t) => { try { const u = new URL(/^[a-z]+:/i.test(t.trim()) ? t.trim() : "https://" + t.trim()); return u.protocol === "https:" && u.hostname.includes(".") ? u.href : ""; } catch (_) { return ""; } };
+export function pourRecipe(r) {
+  const steps = r.steps.map((s, i) => { const gap = (r.steps[i + 1] ? r.steps[i + 1].at : r.end || s.at + 40) - s.at, pour = Math.min(15, gap); return { type: i ? "pour" : "bloom", water_g: num(s.g), pour_s: pour, wait_s: gap - pour, seq: i + 1 }; });
+  return { id: "ozy-" + r.id, name: r.name, leisi_recipe_id: /^leisi-r-/.test(r.id) && !r.edited ? +r.id.slice(8) : null, dripper: "cone", brewer: r.dripper || null, dose_g: r.dose, water_g: water(r), temp_c: num(r.temp), scale_with_dose: true, steps };
+}
+export function pourLink(base, b, r) {
+  const u = new URL(base), q = u.searchParams;
+  if (b.leisiId) q.set("bean", b.leisiId);
+  q.set("name", b.name);
+  if (/^leisi-r-/.test(r.id) && !r.edited) q.set("recipe", "leisi-" + r.id.slice(8));
+  q.set("r", b64(pourRecipe(r))); // 그 기기에 레시피가 없을 때 쓴다
+  return u.href;
+}
+export function readPour(text) { // 돌아온 결과. 모르는 값은 버린다
+  const j = unb64(text), n = (v) => { const x = num(v); return x > 0 && x < 5000 ? r1(x) : null; }, s = (v) => String(v ?? "").slice(0, 120);
+  return { key: s(j.key), bean: s(j.bean), recipe: s(j.recipe), recipeName: s(j.recipeName), dose: n(j.dose), water: n(j.water), time: n(j.time), temp: n(j.temp), rating: Math.min(5, Math.round(num(j.rating) || 0)), date: /^\d{4}-\d{2}-\d{2}/.test(j.at || "") ? j.at.slice(0, 10) : today() };
+}
+
+// ── 님뽑 ── 님뽑의 백업 파일(version 3)과 같은 형식으로 주고받는다.
+const ROAST = { 라이트: "LIGHT", 미디엄라이트: "MEDIUM LIGHT", 미디엄: "MEDIUM", 미디엄다크: "MEDIUM DARK", 다크: "DARK" };
+const bare = (name) => { let n = String(name || "").trim(); for (const k of LANDS) if (n.startsWith(k + " ")) return n.slice(k.length).trim(); return n; };
+export function toLabel(b) {
+  const lands = landsOf(b), en = (k) => FLAGS[k][0], blend = /블렌드/.test(`${b.origin || ""} ${b.name || ""}`) || lands.length > 1;
+  const o = { type: blend ? "blend" : "single", roaster: b.roaster || "", notesKo: notes(b).join(" · "), roastDate: b.roastDate || "", roastLevel: ROAST[b.roastLevel] || b.roastLevel || "", weightG: num(b.totalAmount) ?? "" };
+  if (blend) return { ...o, nameKo: b.name, components: [0, 1, 2].map((i) => ({ country: lands[i] ? en(lands[i]) : "", percent: "", detail: "", process: "" })) };
+  return { ...o, country: lands[0] ? en(lands[0]) : b.origin || "", name: bare(b.name), region: b.region || "", variety: b.variety || "", altitude: b.altitude || "", process: b.process || "" };
+}
+export const labelFile = (beans, at = Date.now()) => ({ version: 3, data: toLabel(beans[0]), queue: [], roasteries: [], personalBeans: beans.map((b, i) => ({ id: "ozy-" + b.id, data: toLabel(b), favorite: false, updatedAt: at - i })) });
+const flat = (t) => String(t || "").toLowerCase().replace(/[\s·_\-,.()#]/g, "");
+export const sameBean = (a, b) => flat(bare(a.name)) === flat(bare(b.name)) && (!a.roaster || !b.roaster || flat(a.roaster).slice(0, 2) === flat(b.roaster).slice(0, 2));
+export function fromLabels(j) {
+  if (!j || typeof j !== "object" || !(Array.isArray(j.personalBeans) || (j.data && j.data.type))) throw new Error("님뽑 백업 파일이 아니에요");
+  const out = [], T = (v) => String(v ?? "").trim();
+  for (const d of [j.data, ...(j.personalBeans || []).map((x) => x && x.data)]) {
+    if (!d) continue; const blend = d.type === "blend", name = blend ? T(d.nameKo) || T(d.nameEn) : T(d.name); if (!name) continue;
+    const total = num(d.weightG), part = (k) => (blend ? "" : T(d[k])), up = T(d.roastLevel).toUpperCase().replace(/[^A-Z]+/g, " ").trim();
+    const b = { name, roaster: T(d.roaster).split(" · ")[0], origin: blend ? (d.components || []).map((c) => landOfEnglish(c.country)).filter(Boolean).join(", ") || "블렌드" : landOfEnglish(d.country), region: part("region"), producer: "", variety: part("variety"), altitude: part("altitude"), process: part("process"),
+      roastLevel: Object.keys(ROAST).find((k) => ROAST[k] === up) || T(d.roastLevel), flavor: T(d.notesKo || d.notesEn).split(/[·,/]/).map((x) => x.trim()).filter(Boolean), roastDate: /^\d{4}-\d{2}-\d{2}$/.test(T(d.roastDate)) ? T(d.roastDate) : "", degasDays: null, totalAmount: total, remaining: total };
+    if (!out.some((x) => sameBean(x, b))) out.push(b);
+  }
+  return out;
 }
