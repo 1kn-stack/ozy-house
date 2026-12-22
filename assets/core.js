@@ -82,6 +82,19 @@ const ts = (d) => (typeof d.ts === "number" ? d.ts : d.ts && d.ts.seconds ? d.ts
 export const byRecent = (a, b) => (b.date || "").localeCompare(a.date || "") || ts(b) - ts(a);
 export const usesBean = (d, id) => d.beanId === id || (d.cups || []).some((c) => c.beanId === id);
 export const brewsOf = (diary, id) => diary.filter((d) => usesBean(d, id));
+// 기록 하나가 쓴 원두량. 여러 잔을 한 번에 적은 기록은 원두마다 뺀 양을 따른다.
+export function usedOf(d) {
+  const s = ledger(d.stock), g = num(d.brewing && d.brewing.dose);
+  if ((d.cups || []).length > 1 && Object.keys(s).length) return Object.entries(s).map(([id, g]) => ({ id, name: ((d.cups || []).find((c) => c.beanId === id) || {}).beanName || "", g }));
+  return [{ id: d.beanId || ((d.cups || [])[0] || {}).beanId || "", name: d.beanName || ((d.cups || [])[0] || {}).beanName || "", g: g > 0 ? g : 0 }];
+}
+export const sumUsed = (l, id) => r1(l.reduce((s, d) => s + usedOf(d).reduce((a, x) => a + (!id || x.id === id ? x.g : 0), 0), 0));
+// 원두마다 몇 잔에 몇 g을 썼는지, 많이 쓴 순서
+export function usedByBean(l) {
+  const m = new Map();
+  for (const d of l) for (const x of usedOf(d)) { const k = x.id || x.name, o = m.get(k) || { id: x.id, name: x.name, n: 0, g: 0 }; o.n++; o.g = r1(o.g + x.g); m.set(k, o); }
+  return [...m.values()].sort((a, b) => b.g - a.g || b.n - a.n);
+}
 export const isIced = (d) => d.brewType === "iced";
 
 // ── 레시피 ── {id,name,type,dripper,dose,temp,grind,steps:[{at,g,note}],end,ice}
