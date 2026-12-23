@@ -9,7 +9,7 @@ const E = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(
 const n1 = (v) => (v == null ? "" : String(r1(v)));
 
 let db;
-const D = { beans: null, diary: [], settings: {}, recipes: [], cafe: null, user: null };
+const D = { beans: null, all: [], diary: [], settings: {}, recipes: [], cafe: null, user: null };
 const S = { tab: "menu", bean: null, taste: "", list: "live", guest: false, oldLog: false, sheet: null, f: {}, busy: false, sent: null, inbox: null, err: "",
   brew: { bean: null, type: "hot", recipe: null, dose: null } };
 const TABS = [["menu", "메뉴"], ["beans", "원두"], ["brew", "내리기"], ["log", "기록"], ["recipes", "레시피"]];
@@ -243,7 +243,7 @@ const SHEETS = {
   settings: () => { const pf = { ...PUBDEF, ...(D.cafe.publicFields || {}) }, i = S.imp, first = !D.beans.some((b) => /^leisi-/.test(b.id)); return `<h2>설정</h2>${F("cafeName", "카페 이름")}${F("cafeDesc", "소개 한 줄")}<button class="btn sm" style="margin-top:12px" data-a="saveCafe">이름 저장</button>
     <h3 style="margin-top:28px">손님에게 보이기</h3>${PUB.map(([k, l]) => `<button class="sw" role="switch" aria-checked="${!!pf[k]}" data-a="pub" data-v="${k}">${l}<u></u></button>`).join("")}
     <h3 style="margin-top:28px">앱 연결</h3>${F("pour", "POUR PACER 주소", { p: "https://" })}<button class="btn sm" style="margin-top:12px" data-a="saveLink">주소 저장</button><button class="sw" style="margin-top:10px;padding-block:8px" role="switch" aria-checked="${!!LINK.niim}" data-a="niimLink"><span>님뽑을 파일 없이 바로 열기<br><span class="mute">님뽑을 업데이트한 뒤에 켜주세요</span></span><u></u></button>
-    <h3 style="margin-top:28px">레지피디아 가져오기</h3>${i ? `<p>원두 ${i.beans.length}종, 기록 ${i.brews.length}잔, 레시피 ${(i.recipes || []).length}개가 들어 있어요.</p>${first ? `<p class="mute">지금 있는 원두 ${D.beans.length}종과 일기 ${D.diary.length}개는 지우지 않고 "지난 원두"와 "지난 일기"에 보관해요.</p>` : `<p class="mute">별점과 한마디는 그대로 두고 새 내용만 더해요.</p>`}<button class="btn main wide" style="margin-top:12px" data-a="import" ${S.busy ? "disabled" : ""}>${S.busy ? "가져오는 중" : first ? "새로 시작하기" : "새 내용 가져오기"}</button>` : `<label class="btn wide" style="color:inherit;position:relative;margin-top:8px">파일 고르기<input type="file" accept=".json,application/json" id="imp" style="position:absolute;inset:0;opacity:0;margin:0;height:100%"></label>`}
+    <h3 style="margin-top:28px">레지피디아 가져오기</h3>${i ? `<p>원두 ${i.beans.length}종, 기록 ${i.brews.length}잔, 레시피 ${(i.recipes || []).length}개가 들어 있어요.</p>${/^\d{4}-\d{2}-\d{2}/.test(i.exportedAt || "") ? `<p class="mute">${md(i.exportedAt.slice(0, 10))}에 뽑은 파일이에요.${(i.discarded || []).length ? ` 버린 커피 ${i.discarded.length}잔은 빼고 가져와요.` : ""}</p>` : ""}${first ? `<p class="mute">지금 있는 원두 ${D.beans.length}종과 일기 ${D.diary.length}개는 지우지 않고 "지난 원두"와 "지난 일기"에 보관해요.</p>` : `<p class="mute">별점과 한마디는 그대로 두고 새 내용만 더해요.</p>`}<button class="btn main wide" style="margin-top:12px" data-a="import" ${S.busy ? "disabled" : ""}>${S.busy ? "가져오는 중" : first ? "새로 시작하기" : "새 내용 가져오기"}</button>` : `<label class="btn wide" style="color:inherit;position:relative;margin-top:8px">파일 고르기<input type="file" accept=".json,application/json" id="imp" style="position:absolute;inset:0;opacity:0;margin:0;height:100%"></label><p class="mute" style="margin-top:8px">POUR PACER와 레지피디아 연동 데이터 파일을 그대로 골라도 돼요.</p>`}
     <div class="row wrap" style="margin-top:28px"><button class="btn sm" data-a="backup">백업 파일 받기</button><button class="btn sm" data-a="logout">로그아웃</button><button class="btn sm" data-a="close">닫기</button></div>`; },
 };
 
@@ -345,13 +345,13 @@ const A = {
   // 설정
   saveCafe: () => work(() => db.saveSettings({ cafeName: S.f.cafeName.trim(), cafeDesc: S.f.cafeDesc.trim() }), () => { paintLayer(); toast("저장했어요"); }),
   pub: (k) => { const pf = { ...PUBDEF, ...(D.cafe.publicFields || {}) }; pf[k] = !pf[k]; work(() => db.savePublic(pf), () => { D.cafe.publicFields = pf; paintLayer(); }); },
-  import: () => work(() => db.importLeisi(S.imp, { beans: D.beans, diary: D.diary, recipes: D.recipes }), () => { const i = S.imp; close(); toast(`원두 ${i.beans.length}종, 기록 ${i.brews.length}잔을 가져왔어요`); }),
-  backup: () => download({ kind: "ozy-backup", v: 2, at: C.today(), beans: D.beans, diary: D.diary, recipes: D.recipes }, `ozy-backup-${C.today()}.json`),
+  import: () => work(() => db.importLeisi(S.imp, { beans: D.beans, diary: D.all, recipes: D.recipes }), () => { const i = S.imp; close(); toast(`원두 ${i.beans.length}종, 기록 ${i.brews.length}잔을 가져왔어요`); }),
+  backup: () => download({ kind: "ozy-backup", v: 2, at: C.today(), beans: D.beans, diary: D.all, recipes: D.recipes }, `ozy-backup-${C.today()}.json`),
 };
 
 async function pick(el) {
   const file = el.files[0]; if (!file) return;
-  if (el.id === "imp") { try { const j = JSON.parse(await file.text()); if (j.kind !== "ozy-leisipedia" || !Array.isArray(j.beans) || !Array.isArray(j.brews)) throw 0; S.imp = j; paintLayer(); } catch (_) { toast("레지피디아 가져오기 파일이 아니에요"); el.value = ""; } return; }
+  if (el.id === "imp") { try { S.imp = C.readLeisi(JSON.parse(await file.text())); paintLayer(); } catch (_) { toast("레지피디아 가져오기 파일이 아니에요"); el.value = ""; } return; }
   if (el.id === "niim") { el.disabled = true; try { const l = C.fromLabels(JSON.parse(await file.text())); if (!l.length) throw new Error("파일에 원두가 없어요"); const cur = D.beans.filter((b) => !b.legacy); open("niimIn", { list: l.map((b) => { const dup = cur.some((x) => C.sameBean(x, b)); return { b, dup, on: !dup }; }) }); } catch (e) { toast(e instanceof SyntaxError ? "님뽑 백업 파일이 아니에요" : e.message); } el.disabled = false; el.value = ""; return; }
   S.scan = true; const form = S.f; paintLayer();
   try { const p = await db.scan(file); if (S.f === form) { for (const k in p) if (k === "flavor") form.flavor = p.flavor.join(", "); else if (p[k]) form[k] = p[k]; toast("사진에서 읽었어요. 내용을 확인해주세요"); } } catch (e) { why(e); }
@@ -371,7 +371,7 @@ export function start(store) {
   S.sent = disk.get("ozy-sent"); if (S.sent && Date.now() - S.sent.at > 432e5) S.sent = null;
   S.inbox = disk.get("ozy-in");
   db.start(slug, {
-    beans: (l) => { D.beans = l; data(); }, diary: (l) => { D.diary = l; data(); }, settings: (s) => { D.settings = s; if (s.cafeName) document.title = s.cafeName; data(); }, recipes: (l) => { D.recipes = l; data(); },
+    beans: (l) => { D.beans = l; data(); }, diary: (l) => { D.all = l; D.diary = l.filter((d) => !d.discarded); data(); }, settings: (s) => { D.settings = s; if (s.cafeName) document.title = s.cafeName; data(); }, recipes: (l) => { D.recipes = l; data(); },
     cafe: (c) => { D.cafe = c; if (!c) { S.none = true; S.err = "없는 주소예요. 주소를 다시 확인해주세요."; } data(); }, user: (u) => { D.user = u; if (u && !isMe()) toast("이 카페의 주인 계정이 아니에요"); if (db.route) readUrl(); data(); },
     error: () => { if (!D.beans) { S.err = "메뉴를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해주세요."; paint(); } },
   });

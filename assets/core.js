@@ -150,12 +150,96 @@ export function planImport(file, { beans, diary, recipes }) {
     if (!old || !old.edited) data.brewing = w.brewing;
     put("diary", id, data);
   }
+  // 레지피디아에서 버린 잔으로 바꾼 기록은 지우지 않고 가려 둔다. 되돌리면 다시 보인다.
+  const thrown = new Set((file.discarded || []).map(String)), kept = new Set(file.brews.map((w) => String(w.id)));
+  for (const d of diary) {
+    const id = String(d.leisiBrew || (isLeisi(d) && d.leisiId) || ""); if (!id) continue;
+    if (thrown.has(id) && !d.discarded) put("diary", d.id, { discarded: true });
+    else if (kept.has(id) && d.discarded) put("diary", d.id, { discarded: false });
+  }
   if (file.recipes) {
     const mine = recipes.filter((r) => !isLeisi(r) || r.edited || !file.recipes.some((x) => "leisi-r-" + x.id === r.id));
     const add = file.recipes.map((x) => ({ ...x, id: "leisi-r-" + x.id })).filter((x) => !mine.some((r) => r.id === x.id));
     put("settings", "recipes", { list: [...add, ...mine] });
   }
   return ops;
+}
+
+// ── 레지피디아 원본 읽기 ── 레지피디아 목록(원두·브루잉·레시피)을 가져오기 형식으로 바꾼다.
+// 가격·메모 등 메뉴판에 필요 없는 값은 넣지 않는다. 없는 값은 비워 둔다(지어내지 않음).
+const L_ROAST = { LIGHT: "라이트", MEDIUM_LIGHT: "미디엄라이트", MEDIUM: "미디엄", MEDIUM_DARK: "미디엄다크", DARK: "다크" };
+const L_PROCESS = { WASHED: "워시드", NATURAL: "내추럴", HONEY: "허니" };
+const L_METHOD = { POUR_OVER: "푸어오버" };
+const leisiName = (s) => (s?.title || "").replace(/_/g, " ").trim();
+const leisiIced = (s) => !!s && (s.serveTemp === "ICED" || /아이스|iced/i.test(s.title || "") || (s.steps || []).some((x) => x.type === "ice"));
+const leisiGrind = (b) => (b.grindSettingText ? `${(b.grinderName || "").replace("Brew Grinder ", "")} ${b.grindSettingText}`.trim() : "");
+// 그 원두로 가장 많이 내린 레시피 (같으면 최근 것)
+function leisiRecipe(list) {
+  const by = new Map();
+  for (const b of list) if (b.recipeSnapshot) by.set(b.recipeId, [...(by.get(b.recipeId) || []), b]);
+  const best = [...by.values()].sort((a, b) => b.length - a.length)[0];
+  if (!best) return { r: { beans: "", grind: "", waterTemp: "", pour: "" }, brewer: "" };
+  const s = best[0].recipeSnapshot;
+  let sum = 0;
+  const parts = (s.steps || []).filter((x) => x.pourG).map((x) => `${mmss(x.atSec)} ~${(sum += x.pourG)}g`);
+  for (const x of s.steps || []) if (x.type === "ice") parts.push(`얼음 ${x.addG}g`);
+  return {
+    r: { beans: s.doseG ? `${s.doseG}g` : "", grind: leisiGrind(best.find((b) => b.grindSettingText) || {}), waterTemp: s.waterTempC || "", pour: parts.join(" / ") },
+    brewer: best.find((b) => b.brewer)?.brewer || s.brewer || "",
+  };
+}
+export function fromLeisi(beans, allBrews, recipes, exportedAt = new Date().toISOString()) {
+  const brews = allBrews.filter((b) => !b.discarded);
+  const outBeans = beans.map((b) => {
+    const mine = brews.filter((x) => x.beanId === b.id).sort((a, c) => c.createdAt.localeCompare(a.createdAt));
+    const hot = leisiRecipe(mine.filter((x) => !leisiIced(x.recipeSnapshot)));
+    const iced = leisiRecipe(mine.filter((x) => leisiIced(x.recipeSnapshot)));
+    const blend = (b.blendComponents || []).map((c) => `${c.name} ${c.percentage}%`).join(" · ");
+    return {
+      id: b.id,
+      data: {
+        name: b.name, roaster: b.roastery || "", origin: b.origin || "", region: b.region || "", producer: b.farm || "",
+        variety: b.variety || "",
+        altitude: b.altitudeM ? (b.altitudeMaxM ? `${b.altitudeM}~${b.altitudeMaxM}m` : `${b.altitudeM}m`) : "",
+        process: L_PROCESS[b.process] || "", roastLevel: L_ROAST[b.roastLevel] || "",
+        flavor: b.cuppingNotes || [], tagline: blend || b.processText || "",
+        roastDate: b.roastDate || "", degasDays: b.degassingDays ?? null,
+        startDate: mine.length ? mine.map((x) => x.brewedAt).sort()[0] : "",
+        status: b.consumedAt ? "empty" : "available", emptyDate: b.consumedAt || "",
+        remaining: b.remaining?.remainingG ?? null, totalAmount: b.weightG ?? null,
+        recipe: { dripper: hot.brewer || iced.brewer, hot: hot.r, iced: iced.r },
+      },
+    };
+  });
+
+  const outBrews = brews.map((b) => ({
+    id: b.id, beanId: b.beanId, recipeId: b.recipeId || null, beanName: b.beanName, date: b.brewedAt, ts: Date.parse(b.createdAt),
+    brewType: leisiIced(b.recipeSnapshot) ? "iced" : "hot", rating: b.rating || 0,
+    brewing: {
+      method: b.brewer || L_METHOD[b.brewMethod] || "", dose: b.actualDoseG ?? null, water: b.actualWaterG ?? null,
+      temp: b.actualTempC ?? null, grindNote: leisiGrind(b), time: b.brewTime || "", recipeName: leisiName(b.recipeSnapshot),
+    },
+  }));
+
+  const outRecipes = recipes.filter((r) => (r.steps || []).some((x) => x.pourG)).map((r) => {
+    const last = brews.filter((b) => b.recipeId === r.id && b.grindSettingText).sort((a, c) => c.createdAt.localeCompare(a.createdAt))[0];
+    const um = r.grindMicronMin ? `${r.grindMicronMin}~${r.grindMicronMax}μm` : "";
+    return {
+      id: r.id, name: leisiName(r), type: leisiIced(r) ? "iced" : "hot", dripper: r.brewer || brews.find((b) => b.recipeId === r.id && b.brewer)?.brewer || "",
+      dose: r.doseG, temp: r.waterTempC || "", grind: last ? leisiGrind(last) : um,
+      steps: r.steps.filter((x) => x.pourG).map((x) => ({ at: x.atSec, g: x.pourG, note: x.note || "" })),
+      end: r.steps.find((x) => x.type === "end")?.atSec || null, ice: r.steps.find((x) => x.type === "ice")?.addG || 0, note: r.notes || "", by: r.sourceAuthor || "",
+    };
+  });
+  return { kind: "ozy-leisipedia", v: 1, exportedAt, beans: outBeans, brews: outBrews, recipes: outRecipes, discarded: allBrews.filter((b) => b.discarded).map((b) => b.id) };
+}
+// 가져오기 파일을 읽는다: 변환된 파일(ozy-leisipedia)과 "POUR PACER ↔ LEISIPEDIA 연동 데이터" 둘 다 받는다
+export function readLeisi(j) {
+  const L = (x) => (Array.isArray(x) ? x : []), o = j && j.leisipedia_original;
+  if (j && j.kind === "ozy-leisipedia" && Array.isArray(j.beans) && Array.isArray(j.brews)) return j;
+  if (!o || !Array.isArray(o.beans) || !o.beans.length || !o.beans.every((b) => b && b.id && b.name)) throw new Error("레지피디아 가져오기 파일이 아니에요");
+  const brews = new Map([...L(o.brewings_from_board), ...L(j.app_only_brewings)].filter((b) => b && b.id && b.createdAt).map((b) => [b.id, b]));
+  return fromLeisi(o.beans, [...brews.values()], L(o.recipes), (j.about && j.about.exported_at) || "");
 }
 
 // ── POUR PACER ── 주소 뒤에 원두와 레시피를 붙여 보내고, 다 내리면 결과를 주소로 돌려받는다.
