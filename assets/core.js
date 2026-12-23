@@ -45,29 +45,43 @@ export const TASTE = [
 ];
 export const tasteOf = (note) => TASTE.find((t) => t.re.test(note));
 
-// ── 원두 색 ── 컵노트마다 색을 하나씩 정하고, 앞의 세 가지를 이어 그라데이션을 만든다.
-// 모두 INK 글자가 읽히는 밝기로 맞춘 색이다.
-export const INK = "#20130c";
+// ── 원두 색 ── 컵노트마다 실제 재료에서 고른 색을 하나씩 정하고, 서로 가까운 두 색만 이어 선을 만든다.
 const COLORS = [
-  [/청포도|샤인|라임|청사과|풋사과|키위|멜론|허니듀/, "#cbe35f"], [/녹차|말차|허브|레몬그라스|레몬밤|민트|바질|유칼립투스|모히또/, "#b4dd9c"],
-  [/블루베리|블랙베리|오디/, "#a9b0ff"], [/포도|머스캣|와인|카시스|블랙커런트/, "#cf9bf0"], [/자두|무화과|건포도|푸룬/, "#d79ad0"],
-  [/체리|석류|히비스커스/, "#ff8597"], [/딸기|라즈베리|크랜베리|커런트|베리/, "#ff94a2"], [/장미|로즈|작약/, "#ffb3cb"],
-  [/라벤더|라일락|제비꽃/, "#cbb6ff"], [/자스민|재스민|엘더|아카시아|흰꽃|플로럴|꽃|블라썸|블로섬/, "#e3d2ff"], [/얼그레이|베르가못/, "#d9d977"],
-  [/홍차|우롱|티$|차$/, "#e2b079"],
-  [/레몬|유자|파인애플/, "#ffe04a"], [/자몽|수박|구아바/, "#ff9f8a"],
-  [/오렌지|귤|만다린|탄제린|한라봉|시트러스/, "#ffb23f"], [/복숭아|피치|백도|황도|넥타린/, "#ffb59a"], [/살구|망고|파파야|패션|열대|트로피컬/, "#ffbf4d"],
-  [/리치|용과/, "#ffc3d2"], [/사과|서양배|배$/, "#e6dc6a"], [/바나나|바닐라|크림|화이트|밀키|마시멜로|요거트/, "#f8e2a4"],
-  [/꿀|시럽|엿/, "#ffc94f"], [/캐러멜|카라멜|토피|설탕|누가/, "#e6a75f"], [/초콜|카카오|코코아/, "#cf9a78"], [/견과|아몬드|헤이즐|호두|너트|땅콩|곡물|피칸/, "#dcb38a"],
+  [/청포도|샤인|라임|청사과|풋사과|키위|멜론|허니듀/, "#b3c736"], [/녹차|말차|허브|레몬그라스|레몬밤|민트|바질|유칼립투스|모히또/, "#5f9a63"],
+  [/블루베리|블랙베리|오디/, "#3f4c9c"], [/포도|머스캣|와인|카시스|블랙커런트|망고스틴/, "#6d2f6f"], [/자두|무화과|건포도|푸룬/, "#7e3450"],
+  [/체리|석류|히비스커스/, "#b3172f"], [/딸기|라즈베리|크랜베리|커런트|베리/, "#dc3a4b"], [/장미|로즈|작약/, "#e88098"],
+  [/라벤더|라일락|제비꽃/, "#9278c9"], [/자스민|재스민|엘더|아카시아|흰꽃|플로럴|꽃|블라썸|블로섬/, "#efe2b4"], [/얼그레이|베르가못/, "#c9bd45"],
+  [/홍차|우롱|티$|차$/, "#b0602b"],
+  [/레몬|유자|파인애플/, "#f5cf37"], [/자몽|수박|구아바/, "#ee6b5b"],
+  [/오렌지|귤|만다린|탄제린|한라봉|시트러스/, "#f28a22"], [/복숭아|피치|백도|황도|넥타린/, "#f7ab86"], [/살구|망고|파파야|패션|열대|트로피컬/, "#f6a62b"],
+  [/리치|용과/, "#eba3b1"], [/사과|서양배|배$/, "#d2573f"], [/바나나|바닐라|크림|화이트|밀키|마시멜로|요거트/, "#f1dfae"],
+  [/꿀|시럽|엿/, "#e2a127"], [/캐러멜|카라멜|토피|설탕|누가/, "#b0682c"], [/초콜|카카오|코코아/, "#55301f"], [/견과|아몬드|헤이즐|호두|너트|땅콩|곡물|피칸/, "#9d7149"],
 ];
-const PLAIN = ["#e4e0d6", "#cfcabd"];
+const PLAIN = ["#cfd3cf", "#a9afab"];
 // 색은 "플로럴"처럼 넓은 말보다 구체적인 컵노트를 먼저 따른다
 const broad = (n) => /^(플로럴|시트러스)$/.test(n);
+// 눈에 보이는 대로 밝기와 색상을 비교하려고 OKLab으로 바꾼다
+function lab(h) {
+  const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0515 * b), m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b), s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b);
+  return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
+}
+const hue = (h) => { const [, a, b] = lab(h); return (Math.atan2(b, a) * 180) / Math.PI; };
+const turn = (x, y) => { const d = Math.abs(hue(x) - hue(y)) % 360; return Math.min(d, 360 - d); };
+const far = (x, y) => { const a = lab(x), b = lab(y); return Math.hypot(...a.map((v, i) => v - b[i])); };
+const mix = (x, y, k) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(x.slice(i, i + 2), 16) * (1 - k) + parseInt(y.slice(i, i + 2), 16) * k).toString(16).padStart(2, "0")).join("");
+// 첫 컵노트의 색에, 나머지 컵노트 가운데 이웃한 색 하나를 잇는다. 이웃한 색이 없으면 같은 색의 옅은 쪽을 쓴다.
+// 진한 쪽이 선의 끝에 와야 어디까지 남았는지 보인다.
 export function colorsOf(b) {
   const l = notes(b), c = [];
   for (const n of [...l.filter((x) => !broad(x)), ...l.filter(broad)]) { const m = COLORS.find((x) => x[0].test(n)); if (m && !c.includes(m[1])) c.push(m[1]); }
-  return !c.length ? PLAIN : c.length === 1 ? [c[0], "#fbeedd"] : c.slice(0, 3);
+  if (!c.length) return PLAIN;
+  const a = c[0], y = c.slice(1).filter((x) => turn(a, x) <= 80 && far(a, x) >= 0.07).sort((m, n) => far(a, n) - far(a, m))[0];
+  const [p, q] = (y ? [a, y] : lab(a)[0] > 0.8 ? [a, mix(a, "#8a5a1c", 0.45)] : [mix(a, "#ffffff", 0.5), a]).sort((m, n) => lab(n)[0] - lab(m)[0]);
+  const L = lab(q)[0]; // 끝 색은 흰 바탕과 검은 바탕 모두에서 보이는 밝기로 맞춘다
+  return [p, L > 0.8 ? mix(q, "#8a5a1c", 0.3) : L < 0.46 ? mix(q, "#ffffff", (0.46 - L) * 1.6) : q];
 }
-export const gradient = (b) => `linear-gradient(118deg, ${colorsOf(b).join(", ")})`;
+export const gradient = (b) => `linear-gradient(90deg in oklab, ${colorsOf(b).join(", ")})`;
 
 // ── 산지 ──
 const LANDS = Object.keys(FLAGS).sort((a, b) => b.length - a.length);
