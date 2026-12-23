@@ -22,7 +22,7 @@ const own = () => isMe() && !S.guest;
 const see = (k) => own() || !!{ ...PUBDEF, ...((D.cafe && D.cafe.publicFields) || {}) }[k];
 const bean = (id) => (D.beans || []).find((b) => b.id === id);
 const live = () => D.diary.filter((d) => !d.legacy).sort(C.byRecent);
-const cvar = (b) => `style="--g:${C.gradient(b || {})};--gv:${C.gradient(b || {}, "180deg")}"`;
+const cvar = (b) => `style="--g:${C.gradient(b || {})}"`;
 // 그림: 컵노트, 국기, 화면 아이콘
 const ico = (n, s = 22) => window.uiIcon(n, s);
 const noteI = (n, s) => window.noteIcon(n, (C.tasteOf(n) || {}).cat, s);
@@ -45,8 +45,9 @@ const land = (b, s) => `<span class="ld">${flags(b, s)}${E(landTxt(b))}</span>`;
 // 원두 머리: 로고는 늘 왼쪽, 산지는 늘 오른쪽
 const head = (b, w = 112, h = 42, f = 20) => `<span class="hd">${logo(b, w, h)}<span class="land">${land(b, f)}</span></span>`;
 const pct = (b) => { const r = num(b.remaining), t = num(b.totalAmount); return r === null || !t ? 100 : Math.max(0, Math.min(100, (r / t) * 100)); };
-const gauge = (b) => `<span class="gauge"><i style="height:${pct(b)}%"></i></span>`;
-const card = (b, foot) => `${gauge(b)}<span class="bd">${head(b)}<span class="nmb"><h2 class="fit">${nm(b)}</h2></span>${noteChips(b, 24, 6)}${foot}</span>`;
+// 색은 이 선 하나에만 쓴다. 길이는 남은 양이고, 목록에서는 칸을 나누는 줄도 된다.
+const bar = (b) => `<span class="bar" ${cvar(b)}><span style="width:${pct(b)}%"></span></span>`;
+const card = (b, foot, big) => `${head(b, big ? 128 : 104, big ? 50 : 38)}<span class="nmb"><h2 class="fit">${nm(b)}</h2></span>${noteChips(b, big ? 26 : 22, 6)}${foot}${bar(b)}`;
 const landTxt = (b) => C.landsOf(b).join(", ") || b.origin || "";
 // 연결할 앱 주소는 누구나 읽을 수 있는 DB에 두지 않고 이 기기에만 저장한다
 const NIIM = "https://niimbbob.okgo-levelup.chatgpt.site/";
@@ -78,20 +79,20 @@ function vMenu() {
   const show = on.filter((b) => !S.taste || C.landsOf(b).includes(S.taste) || C.notes(b).some((n) => (C.tasteOf(n) || {}).k === S.taste)).sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0));
   const chip = (v, l, i) => `<button class="chip" data-a="taste" data-v="${E(v)}" aria-pressed="${S.taste === v}">${i}${E(l)}</button>`;
   const foot = (b) => `<span class="ft">${b.process ? `<span>${E(b.process)}</span>` : ""}${see("rating") && b.rating ? `<span class="st">${E(b.rating)}</span>` : ""}<span>${E(cupTxt(b))}</span></span>`;
-  const band = (b) => `<button class="band${b.featured ? " pick" : ""}" ${cvar(b)} data-a="open" data-v="${E(b.id)}">${b.featured ? `<span class="swash"></span><span class="bd">${head(b, 128, 52, 22)}<span class="nmb"><h2 class="fit">${nm(b)}</h2></span>${noteChips(b, 30, 6)}${foot(b)}</span>` : card(b, foot(b))}</button>`;
+  const band = (b) => `<button class="band${b.featured ? " pick" : ""}" data-a="open" data-v="${E(b.id)}">${card(b, foot(b), b.featured)}</button>`;
   const best = show.filter((b) => b.featured), rest = show.filter((b) => !b.featured);
   return `<header class="top"><div><h1 class="brand">${E(D.settings.cafeName || "OZY HOUSE")}</h1><p>${E(D.settings.cafeDesc || "")}</p></div>
     ${isMe() ? `<button class="btn sm" data-a="guest">${S.guest ? "내 화면으로" : "손님 화면"}</button>` : ""}${own() ? `<button class="btn sm sq" data-a="sheet" data-v="settings" aria-label="설정">${ico("gear", 21)}</button>` : ""}
     ${!isMe() ? `<button class="btn sm" data-a="login">로그인</button>` : ""}</header>
-  ${on.length > 1 ? `<div class="chips two-rows" role="group" aria-label="맛과 산지로 고르기"><div>${chip("", "전체 " + on.length, "")}${has.map((t) => chip(t.k, t.l, window.noteCategoryIcon(t.cat, 22))).join("")}</div><div>${lands.map(([k, n]) => chip(k, `${k} ${n}`, flag(k))).join("")}</div></div>` : ""}
+  ${on.length > 1 ? `<div class="chips two-rows" role="group" aria-label="맛과 산지로 고르기"><div>${chip("", "전체 " + on.length, "")}${has.map((t) => chip(t.k, t.l, "")).join("")}</div><div>${lands.map(([k, n]) => chip(k, `${k} ${n}`, flag(k, 18))).join("")}</div></div>` : ""}
   ${best.length ? `<h2 class="bands-h">오늘의 추천</h2><div class="bands">${best.map(band).join("")}</div>` : ""}
   ${rest.length ? `<h2 class="bands-h">${best.length ? "다른 원두" : "지금 마실 수 있어요"} <span>${rest.length}</span></h2><div class="bands">${rest.map(band).join("")}</div>` : ""}
   ${!show.length ? `<p class="in mute">지금 마실 수 있는 원두가 없어요.</p>` : ""}
   ${soon.length ? `<section class="sec in"><h2>곧 마실 수 있어요</h2><div class="panel">${soon.map((b) => `<button class="rest" data-a="open" data-v="${E(b.id)}">${tile(b)}<span class="grow"><b>${nm(b)}</b><span class="mute">${land(b, 16)}</span>${noteChips(b, 18, 3)}</span><span class="mute" style="flex:none">${md(C.readyOn(b))}부터</span></button>`).join("")}</div></section>` : ""}`;
 }
 
-// 원두 한 줄: 로고, 이름 두 줄, 산지와 양, 남은 양 막대
-const beanRow = (b, attr, l, g, bar, end = "") => `<button class="bean${end ? " ckd" : ""}" ${cvar(b)} ${attr}>${tile(b)}<span class="bb"><span class="nmb"><b class="fit">${nm(b)}</b></span><span class="mute">${l}</span><span class="mt num">${bar ? `<span class="bar"><span style="width:${pct(b)}%"></span></span>` : ""}<span>${g}</span></span></span>${end}</button>`;
+// 원두 한 줄: 로고, 이름 두 줄, 산지와 양. 아래 선이 남은 양이다.
+const beanRow = (b, attr, l, g, on, end = "") => `<button class="bean${end ? " ckd" : ""}${on ? " on" : ""}" ${attr}>${tile(b)}<span class="bb"><span class="nmb"><b class="fit">${nm(b)}</b></span><span class="mt num"><span class="mute">${l}</span><b>${g}</b></span></span>${end}${on ? bar(b) : ""}</button>`;
 // ── 원두 ──
 function vBeans() {
   const g = { ready: [], rest: [], empty: [], old: [] };
@@ -115,7 +116,7 @@ const logName = (d) => C.bare(d.beanName || (d.cups || []).map((c) => c.beanName
 function logRow(d, name) {
   const b = d.brewing || {}, f = C.FEEL.find((x) => x.k === d.feel), o = bean(d.beanId) || { name: d.beanName || "" }, g = C.sumUsed([d]), mine = own();
   const v = [g && `원두 ${n1(g)}g`, num(b.water) && `물 ${n1(num(b.water))}g`, num(b.temp) && n1(num(b.temp)) + "°C", C.secs(b.time) && b.time].filter(Boolean);
-  const by = [b.recipeName, b.method, b.grindNote].filter(Boolean).join(", "), say = [f && f.l, d.note].filter(Boolean).join(". ");
+  const by = [b.recipeName, b.grindNote].filter(Boolean).join(", "), say = [f && f.l, d.note].filter(Boolean).join(". ");
   return `<button class="log" ${mine ? `data-a="editLog" data-v="${E(d.id)}"` : "disabled style=opacity:1"}>${name ? tileS(o) : ""}<span class="lb"><span class="t"><b>${name ? E(logName(d)) : `${md(d.date)} ${typeTag(d.brewType)}`}</b><span class="lr">${d.rating ? `<span class="st">${E(d.rating)}</span>` : mine && !say && !d.legacy ? `<u>맛 적기</u>` : ""}</span></span>
     <span class="fx num">${name ? typeTag(d.brewType) : ""}${v.map((x) => `<span>${E(x)}</span>`).join("")}</span>
     ${by ? `<span class="mute">${E(by)}</span>` : ""}${say ? `<span class="nt">${E(say)}</span>` : ""}</span></button>`;
@@ -126,14 +127,12 @@ function vBean(b) {
   const info = [["로스터리", b.roaster], ["원산지", [b.origin, b.region].filter(Boolean).join(" ")], ["농장", b.producer], ["품종", b.variety], ["고도", b.altitude], ["가공", b.process], ["로스팅", [b.roastLevel, see("roastDate") && b.roastDate && md(b.roastDate)].filter(Boolean).join(", ")]].filter((x) => x[1]);
   const rec = ["hot", "iced"].map((k) => [k, C.rankRecipes(D.recipes, live(), b.id, k)[0]]).filter((x) => x[1] && x[1].here);
   const oldRec = (k) => { const x = typeof R[k] === "object" && R[k]; return x && (x.pour || x.beans) ? `<p style="margin-top:8px"><b>${typeTxt(k)}</b> ${E([x.beans, x.waterTemp, x.grind, x.pour].filter(Boolean).join(" · "))}</p>` : ""; };
-  const rates = log.filter((d) => d.rating);
-  return `<article><div class="hero" ${cvar(b)}><button class="back" data-a="back">${ico("back", 18)}${S.tab === "beans" ? "원두" : S.tab === "log" ? "기록" : "메뉴"}</button></div>
-  <div class="in info">${head(b, 132, 56, 22)}<h1>${nm(b)}</h1>${noteChips(b, 46, 9, "lg-n")}${b.tagline ? `<p class="tag">${E(b.tagline)}</p>` : ""}</div>
+  const rates = log.filter((d) => d.rating), lv = p === "ready" || p === "rest";
+  return `<article><div class="in"><button class="back" data-a="back">${ico("back", 18)}${S.tab === "beans" ? "원두" : S.tab === "log" ? "기록" : "메뉴"}</button></div>
+  <div class="in info">${head(b, 132, 56, 22)}<h1>${nm(b)}</h1>${noteChips(b, 40, 9, "lg-n")}${b.tagline ? `<p class="tag">${E(b.tagline)}</p>` : ""}${lv ? `<div class="lv num"><b>${E(cupTxt(b))}</b>${own() && r !== null ? `<span class="mute">${n1(r)}g${t ? ` / ${n1(t)}g` : ""}</span>` : ""}</div>${bar(b)}${own() && r !== null ? `<p class="mute" style="margin-top:12px">${r <= 0 ? `남은 원두가 없어요. 아래 "다 썼어요"를 누르면 다 쓴 원두로 옮겨요.` : cups(b) ? `한 잔에 ${n1(doseOf(b))}g씩 쓰면 ${cups(b)}잔 더 내릴 수 있어요.` : "한 잔을 내리기에는 조금 부족해요."}</p>` : ""}` : ""}</div>
   <div class="in">
     <div class="sec">${own() ? (p === "ready" || p === "rest" ? `<button class="btn main wide" data-a="brewThis" data-v="${E(b.id)}">${ico("dripper")}이 원두로 내리기</button><button class="btn wide" style="margin-top:10px" data-a="niimOne">${ico("tag")}님뽑 라벨 만들기</button>${p === "rest" ? `<p class="mute" style="margin-top:8px">${md(C.readyOn(b))}까지 디개싱 중인 원두예요. 지금 내려도 괜찮아요.</p>` : ""}` : "")
       : p === "ready" ? `<button class="btn main wide" data-a="sheet" data-v="order">이걸로 마실래요</button>` : p === "rest" ? `<p>${md(C.readyOn(b))}부터 마실 수 있어요.</p>` : `<p>다 마신 원두예요.</p>`}</div>
-    ${own() && r !== null && p !== "empty" && p !== "old" ? `<div class="sec panel pad"><div class="stats num">${t ? stat(n1(t), "g", "산 양") + stat(n1(Math.max(0, t - r)), "g", "쓴 양") : ""}${stat(n1(r), "g", "남은 양")}</div>${t ? `<div class="bar" ${cvar(b)}><span style="width:${pct(b)}%"></span></div>` : ""}
-      <p class="mute" style="margin-top:12px">${r <= 0 ? `남은 원두가 없어요. 아래 "다 썼어요"를 누르면 다 쓴 원두로 옮겨요.` : cups(b) ? `한 잔에 ${n1(doseOf(b))}g씩 쓰면 ${cups(b)}잔 더 내릴 수 있어요.` : "한 잔을 내리기에는 조금 부족해요."}</p></div>` : ""}
     ${(b.rating && see("rating")) || (b.myNote && see("myNote")) ? `<div class="sec"><h2>${b.rating && see("rating") ? `<span class="st">${E(b.rating)}</span>` : "한마디"}</h2>${see("myNote") ? `<p class="say">${E(b.myNote)}</p>` : ""}</div>` : ""}
     <div class="sec"><h2>원두 정보</h2><div class="panel pad"><dl>${info.map((x) => `<dt>${x[0]}</dt><dd>${E(x[1])}</dd>`).join("")}</dl></div></div>
     ${see("recipe") && (rec.length || oldRec("hot") || oldRec("iced")) ? `<div class="sec"><h2>레시피</h2>${rec.length ? rec.map(([k, x]) => `<button class="opt" ${own() ? `data-a="brewThis" data-v="${E(b.id)}" data-t="${k}" data-r="${E(x.id)}"` : "disabled style=opacity:1"}><span><b>${E(x.name)}</b><span class="mute">원두 ${n1(x.dose)}g · 물 ${n1(C.water(x))}g · ${E(x.temp)}${x.ice ? ` · 얼음 ${n1(x.ice)}g` : ""}</span></span>${typeTag(k)}</button>`).join("") : `${R.dripper ? `<p>${E(R.dripper)}</p>` : ""}${oldRec("hot")}${oldRec("iced")}`}</div>` : ""}
@@ -162,7 +161,7 @@ function vBrew() {
   if (!list.length) return `<header class="top"><h1>내리기</h1></header><p class="in">원두가 있어야 내릴 수 있어요.</p><div class="in sec"><button class="btn main" data-a="newBean">원두 추가</button></div>`;
   const feel = last && C.FEEL.find((f) => f.k === last.feel), left = num(b.remaining);
   const sent = S.sent && bean(S.sent.beanId) ? S.sent : null, href = r && LINK.pour ? C.pourLink(LINK.pour, b, r) : "";
-  return `<div ${cvar(b)}><header class="top"><h1>내리기</h1></header><div class="in">
+  return `<div><header class="top"><h1>내리기</h1></header><div class="in">
     ${sent ? `<div class="tip" style="margin-bottom:16px"><b>POUR PACER로 보낸 커피</b><p>${E(bean(sent.beanId).name)}, ${E(sent.recipeName)}</p><div class="row wrap" style="margin-top:12px"><button class="btn main sm" data-a="logSent">다 내렸어요, 기록하기</button><button class="btn sm" data-a="dropSent">안 내렸어요</button></div></div>` : ""}
     <button class="band card" data-a="sheet" data-v="pickBean">${card(b, `<span class="ft">${left !== null ? `<span>${n1(left)}g 남음</span>` : ""}<span style="text-decoration:underline;text-underline-offset:4px">원두 바꾸기</span></span>`)}</button>
     <div class="seg" style="margin-top:14px"><button data-a="btype" data-v="hot" aria-pressed="${w.type === "hot"}">핫</button><button data-a="btype" data-v="iced" aria-pressed="${w.type === "iced"}">아이스</button></div>
@@ -205,14 +204,14 @@ function vLog() {
   return `<header class="top"><div><h1>기록</h1><p>지금까지 ${all.length}잔 내렸어요</p></div></header>
   ${months.length > 1 ? `<div class="chips" role="group" aria-label="달 고르기">${months.map((m) => `<button class="chip" data-a="month" data-v="${m}" aria-pressed="${S.month === m}">${m === now ? "이번 달" : ym(m, y)}</button>`).join("")}</div>` : ""}
   <div class="in"><div class="panel pad"><div class="stats num">${stat(l.length, "잔", M + " 커피")}${stat(n1(Math.round(C.sumUsed(l))), "g", M + " 원두")}${stat(new Set(l.map((d) => d.date)).size, "일", "내린 날")}</div></div>
-  <button class="tip row sb" style="width:100%;margin-top:10px" data-a="tab" data-v="beans"><span>지금 남은 원두</span><b class="num">${have.length}종, ${n1(left)}g</b></button>
+  <button class="opt" data-a="tab" data-v="beans"><span>지금 남은 원두</span><b class="num">${have.length}종, ${n1(left)}g</b></button>
   ${by.length ? `<section class="sec"><h2>${M}에 쓴 원두</h2><div class="panel">${top.map(use).join("")}</div>${by.length > 3 ? `<button class="link" data-a="allUsed">${S.allUsed ? "접기" : `나머지 ${by.length - 3}종 보기`}</button>` : ""}</section>` : ""}
   <section class="sec"><h2>${M}에 내린 커피</h2>${group(show, l) || `<p class="mute">${all.length ? "이 달에는 내린 커피가 없어요." : "커피를 내리면 여기에 쌓여요."}</p>`}${l.length > show.length ? `<button class="btn wide" style="margin-top:20px" data-a="more">${l.length - show.length}잔 더 보기</button>` : ""}</section>
   ${old.length ? `<button class="btn wide" style="margin-top:28px" data-a="oldLog">지난 일기 ${old.length}개 ${S.oldLog ? "접기" : "보기"}</button>${S.oldLog ? group(old, old) : ""}` : ""}</div>`;
 }
 function vRecipes() {
   // 붓기 막대: 칸의 너비가 그때 붓는 물의 양이다
-  const rhythm = (r) => `<span class="rhy num">${r.steps.map((x) => `<i style="flex:${num(x.g) || 1} 1 0">${n1(num(x.g))}</i>`).join("")}</span>`;
+  const rhythm = (r) => `<span class="rhy num">${r.steps.map((x) => `<i style="flex:${num(x.g) || 1} 1 0">${n1(num(x.g))}g</i>`).join("")}</span>`;
   const sec = (k) => { const l = C.rankRecipes(D.recipes, live(), null, k); return l.length ? `<section class="sec in"><h2>${typeTxt(k)}</h2><div class="panel">${l.map((r) => `<button class="rec" data-a="recipe" data-v="${E(r.id)}"><span class="t"><b>${E(r.name)}</b><span class="mute">${r.all ? r.all + "잔 내림" : ""}</span></span><span class="mute num">${E([`원두 ${n1(r.dose)}g`, `물 ${n1(C.water(r))}g`, r.ice && `얼음 ${n1(r.ice)}g`, r.temp, r.dripper].filter(Boolean).join(", "))}</span>${rhythm(r)}</button>`).join("")}</div></section>` : ""; };
   return `<header class="top"><div><h1>레시피</h1><p>${D.recipes.length}개</p></div><button class="btn main sm" data-a="newRecipe" data-v="hot">레시피 만들기</button></header>${sec("hot")}${sec("iced")}${D.recipes.length ? "" : `<p class="in mute">레시피를 만들거나 설정에서 레지피디아 파일을 가져오세요.</p>`}`;
 }
@@ -245,7 +244,7 @@ const SHEETS = {
     <button class="btn sm" style="margin-top:12px" data-a="addStep">붓기 추가</button><div class="g2"><div>${F("end", "다 내려오는 시간", { p: "2:10" })}</div>${f.type === "iced" ? `<div>${F("ice", "얼음 g", { n: 1 })}</div>` : ""}</div>${save("saveRecipe")}`; },
   order: () => `<h2>어떻게 드릴까요</h2><div class="two"><button class="btn" style="min-height:72px" data-a="order" data-v="hot">따뜻하게</button><button class="btn" style="min-height:72px" data-a="order" data-v="iced">아이스로</button></div>`,
   link: () => `<h2>POUR PACER 연결</h2><p>POUR PACER를 열었을 때 주소창에 보이는 주소를 붙여 넣어주세요. 이 기기에만 저장돼요.</p>${F("pour", "POUR PACER 주소", { p: "https://" })}${save("saveLink", "연결")}`,
-  niim: () => { const l = S.f.ids.map(bean).filter(Boolean), one = l.length === 1; return `<h2>${one ? "님뽑 라벨 만들기" : `원두 ${l.length}종 보내기`}</h2>${one ? `<div class="band card" ${cvar(l[0])}>${card(l[0], "")}</div>` : ""}
+  niim: () => { const l = S.f.ids.map(bean).filter(Boolean), one = l.length === 1; return `<h2>${one ? "님뽑 라벨 만들기" : `원두 ${l.length}종 보내기`}</h2>${one ? `<div class="band card">${card(l[0], "")}</div>` : ""}
     ${one && LINK.niim ? `<a class="btn main wide big" href="${E(NIIM + "#ozy=" + C.b64(C.toLabel(l[0])))}" target="_blank" rel="noopener" data-a="close">님뽑에서 열기</a><button class="link" data-a="niimFile">파일로 보내기</button>` : `<ol class="how"><li>아래에서 라벨 파일을 받아요.</li><li>님뽑 맨 위 "가져오기"를 눌러 그 파일을 골라요.</li><li>${one ? "편집 화면에 이 원두가 채워져요." : "내 원두 보관함에 모두 들어가요. 이미 있는 원두는 건너뛰어요."}</li></ol><p class="mute" style="margin-top:12px">님뽑에서 편집하던 라벨은 ${one ? "이 원두로" : "첫 번째 원두로"} 바뀌어요.</p>
     <button class="btn main wide big" data-a="niimFile">라벨 파일 받기</button><a class="btn wide" style="margin-top:10px" href="${NIIM}" target="_blank" rel="noopener">님뽑 열기</a>`}`; },
   niimIn: () => { const l = S.f.list, n = l.filter((x) => x.on).length; return `<h2>님뽑에서 가져오기</h2>${l.map((x, i) => beanRow(x.b, `data-a="niimPick" data-v="${i}" role="checkbox" aria-checked="${x.on}"`, E(x.dup ? "이미 있어요" : x.b.roaster || ""), x.b.totalAmount ? n1(x.b.totalAmount) + "g" : "", false, `<span class="ck">${x.on ? ico("check", 20) : ""}</span>`)).join("")}<button class="btn main wide big" data-a="niimSave" ${n && !S.busy ? "" : "disabled"}>${S.busy ? "가져오는 중" : n ? `${n}종 가져오기` : "가져올 원두를 골라주세요"}</button>`; },
@@ -279,7 +278,7 @@ function paintLayer() {
   const l = $("#layer"), sh = l.querySelector(".sheet"), y = sh && sh.dataset.k === S.sheet ? sh.scrollTop : 0;
   document.body.style.overflow = S.sheet || S.slip ? "hidden" : "";
   const sb = S.slip && bean(S.slip.id);
-  l.innerHTML = sb ? `<div class="slip" ${cvar(sb)} role="dialog" aria-label="주문 화면"><span class="swash"></span><div><p class="ord">${S.slip.type === "iced" ? "아이스로" : "따뜻하게"} 한 잔</p>${head(sb, 132, 56, 24)}<h1>${nm(sb)}</h1>${noteChips(sb, 46, 9, "lg-n")}<p class="mute" style="margin-bottom:12px">이 화면을 커피 내리는 사람에게 보여주세요.</p><button class="btn main wide" data-a="unslip">닫기</button></div></div>`
+  l.innerHTML = sb ? `<div class="slip" role="dialog" aria-label="주문 화면"><p class="ord">${S.slip.type === "iced" ? "아이스로" : "따뜻하게"} 한 잔</p><div>${head(sb, 132, 56, 24)}<h1>${nm(sb)}</h1>${noteChips(sb, 40, 9, "lg-n")}${bar(sb)}</div><div><p class="mute" style="margin-bottom:12px">이 화면을 커피 내리는 사람에게 보여주세요.</p><button class="btn main wide" data-a="unslip">닫기</button></div></div>`
     : S.sheet ? `<div class="shade" ${FORMS.includes(S.sheet) ? "" : 'data-a="close"'}></div><div class="sheet" data-k="${S.sheet}" role="dialog" aria-modal="true">${SHEETS[S.sheet]()}</div>` : "";
   if (y) l.querySelector(".sheet").scrollTop = y;
   fit();

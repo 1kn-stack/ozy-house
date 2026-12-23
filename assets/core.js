@@ -45,8 +45,7 @@ export const TASTE = [
 ];
 export const tasteOf = (note) => TASTE.find((t) => t.re.test(note));
 
-// ── 원두 색 ── 컵노트마다 실제 재료에서 고른 색을 하나씩 정하고, 앞의 세 가지를 이어 그라데이션을 만든다.
-// 색 위에는 글자나 그림을 올리지 않으므로 명암비 때문에 색을 흐리게 할 필요가 없다.
+// ── 원두 색 ── 컵노트마다 실제 재료에서 고른 색을 하나씩 정하고, 서로 가까운 두 색만 이어 선을 만든다.
 const COLORS = [
   [/청포도|샤인|라임|청사과|풋사과|키위|멜론|허니듀/, "#b3c736"], [/녹차|말차|허브|레몬그라스|레몬밤|민트|바질|유칼립투스|모히또/, "#5f9a63"],
   [/블루베리|블랙베리|오디/, "#3f4c9c"], [/포도|머스캣|와인|카시스|블랙커런트|망고스틴/, "#6d2f6f"], [/자두|무화과|건포도|푸룬/, "#7e3450"],
@@ -61,20 +60,28 @@ const COLORS = [
 const PLAIN = ["#cfd3cf", "#a9afab"];
 // 색은 "플로럴"처럼 넓은 말보다 구체적인 컵노트를 먼저 따른다
 const broad = (n) => /^(플로럴|시트러스)$/.test(n);
-const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-const lum = (h) => { const [r, g, b] = rgb(h); return r * 0.3 + g * 0.59 + b * 0.11; };
-const far = (a, b) => { const x = rgb(a), y = rgb(b); return Math.hypot(...x.map((v, i) => v - y[i])); };
-// 비슷한 색끼리 이웃하게 놓고 밝은 쪽에서 시작한다. 그래야 중간이 탁해지거나 무지개처럼 보이지 않는다.
-function blend([a, b, c]) {
-  const l = c ? [[a, b, c], [b, a, c], [a, c, b]].sort((x, y) => far(x[0], x[1]) + far(x[1], x[2]) - far(y[0], y[1]) - far(y[1], y[2]))[0] : [a, b];
-  return lum(l[0]) < lum(l.at(-1)) ? l.reverse() : l;
+// 눈에 보이는 대로 밝기와 색상을 비교하려고 OKLab으로 바꾼다
+function lab(h) {
+  const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0515 * b), m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b), s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b);
+  return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
 }
+const hue = (h) => { const [, a, b] = lab(h); return (Math.atan2(b, a) * 180) / Math.PI; };
+const turn = (x, y) => { const d = Math.abs(hue(x) - hue(y)) % 360; return Math.min(d, 360 - d); };
+const far = (x, y) => { const a = lab(x), b = lab(y); return Math.hypot(...a.map((v, i) => v - b[i])); };
+const mix = (x, y, k) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(x.slice(i, i + 2), 16) * (1 - k) + parseInt(y.slice(i, i + 2), 16) * k).toString(16).padStart(2, "0")).join("");
+// 첫 컵노트의 색에, 나머지 컵노트 가운데 이웃한 색 하나를 잇는다. 이웃한 색이 없으면 같은 색의 옅은 쪽을 쓴다.
+// 진한 쪽이 선의 끝에 와야 어디까지 남았는지 보인다.
 export function colorsOf(b) {
   const l = notes(b), c = [];
   for (const n of [...l.filter((x) => !broad(x)), ...l.filter(broad)]) { const m = COLORS.find((x) => x[0].test(n)); if (m && !c.includes(m[1])) c.push(m[1]); }
-  return !c.length ? PLAIN : c.length === 1 ? ["#f1dfae", c[0]] : blend(c);
+  if (!c.length) return PLAIN;
+  const a = c[0], y = c.slice(1).filter((x) => turn(a, x) <= 80 && far(a, x) >= 0.07).sort((m, n) => far(a, n) - far(a, m))[0];
+  const [p, q] = (y ? [a, y] : lab(a)[0] > 0.8 ? [a, mix(a, "#8a5a1c", 0.45)] : [mix(a, "#ffffff", 0.5), a]).sort((m, n) => lab(n)[0] - lab(m)[0]);
+  const L = lab(q)[0]; // 끝 색은 흰 바탕과 검은 바탕 모두에서 보이는 밝기로 맞춘다
+  return [p, L > 0.8 ? mix(q, "#8a5a1c", 0.3) : L < 0.46 ? mix(q, "#ffffff", (0.46 - L) * 1.6) : q];
 }
-export const gradient = (b, to = "100deg") => `linear-gradient(${to} in oklab, ${colorsOf(b).join(", ")})`;
+export const gradient = (b) => `linear-gradient(90deg in oklab, ${colorsOf(b).join(", ")})`;
 
 // ── 산지 ──
 const LANDS = Object.keys(FLAGS).sort((a, b) => b.length - a.length);
